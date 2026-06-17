@@ -24,7 +24,7 @@ const allowedChannelTypes = new Set<ChannelType>([
 ]);
 
 export const guildConfigCommand = new SlashCommandBuilder()
-  .setName("config")
+  .setName("lore-config")
   .setDescription("Configure AI summarizer settings.")
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
   .setDMPermission(false)
@@ -76,17 +76,52 @@ export const guildConfigCommand = new SlashCommandBuilder()
       .setDescription("Control who may request summaries.")
       .addSubcommand((subcommand) =>
         subcommand
-          .setName("set-role")
-          .setDescription("Restrict summaries to members with a role (plus Manage Server).")
+          .setName("add-role")
+          .setDescription("Allow a role to request summaries.")
           .addRoleOption((option) =>
             option
               .setName("role")
-              .setDescription("Role allowed to request summaries.")
+              .setDescription("Role to allow.")
               .setRequired(true),
           ),
       )
       .addSubcommand((subcommand) =>
-        subcommand.setName("clear").setDescription("Allow everyone to request summaries."),
+        subcommand
+          .setName("remove-role")
+          .setDescription("Stop allowing a role to request summaries.")
+          .addRoleOption((option) =>
+            option
+              .setName("role")
+              .setDescription("Role to revoke.")
+              .setRequired(true),
+          ),
+      )
+      .addSubcommand((subcommand) =>
+        subcommand
+          .setName("add-user")
+          .setDescription("Allow a specific member to request summaries.")
+          .addUserOption((option) =>
+            option
+              .setName("user")
+              .setDescription("Member to allow.")
+              .setRequired(true),
+          ),
+      )
+      .addSubcommand((subcommand) =>
+        subcommand
+          .setName("remove-user")
+          .setDescription("Stop allowing a specific member to request summaries.")
+          .addUserOption((option) =>
+            option
+              .setName("user")
+              .setDescription("Member to revoke.")
+              .setRequired(true),
+          ),
+      )
+      .addSubcommand((subcommand) =>
+        subcommand
+          .setName("clear")
+          .setDescription("Clear the allow-list so everyone may request summaries."),
       )
       .addSubcommand((subcommand) =>
         subcommand.setName("show").setDescription("Show who may request summaries."),
@@ -245,29 +280,66 @@ async function handleAccessGroup(
   const guildId = interaction.guildId as string;
   const subcommand = interaction.options.getSubcommand();
 
-  if (subcommand === "set-role") {
+  if (subcommand === "add-role") {
     const role = interaction.options.getRole("role", true);
-    await service.setSummonRole(guildId, role.id);
+    await service.addSummonRole(guildId, role.id);
     await replyEphemeral(interaction, {
-      content: `Only members with <@&${role.id}> (or Manage Server) can request summaries now.`,
+      content: `<@&${role.id}> can request summaries now.`,
+    });
+    return;
+  }
+
+  if (subcommand === "remove-role") {
+    const role = interaction.options.getRole("role", true);
+    await service.removeSummonRole(guildId, role.id);
+    await replyEphemeral(interaction, {
+      content: `<@&${role.id}> can no longer request summaries (unless allowed another way or via Manage Server).`,
+    });
+    return;
+  }
+
+  if (subcommand === "add-user") {
+    const user = interaction.options.getUser("user", true);
+    await service.addSummonUser(guildId, user.id);
+    await replyEphemeral(interaction, {
+      content: `<@${user.id}> can request summaries now.`,
+    });
+    return;
+  }
+
+  if (subcommand === "remove-user") {
+    const user = interaction.options.getUser("user", true);
+    await service.removeSummonUser(guildId, user.id);
+    await replyEphemeral(interaction, {
+      content: `<@${user.id}> can no longer request summaries (unless allowed via a role or Manage Server).`,
     });
     return;
   }
 
   if (subcommand === "clear") {
-    await service.setSummonRole(guildId, null);
+    await service.clearSummonAccess(guildId);
     await replyEphemeral(interaction, {
-      content: "Anyone can request summaries now.",
+      content: "Allow-list cleared. Anyone can request summaries now.",
     });
     return;
   }
 
   if (subcommand === "show") {
-    const cfg = await service.getGuildConfig(guildId);
+    const { roleIds, userIds } = await service.getSummonPrincipals(guildId);
+
+    if (roleIds.length === 0 && userIds.length === 0) {
+      await replyEphemeral(interaction, {
+        content: "Anyone can request summaries.",
+      });
+      return;
+    }
+
+    const lines = [
+      ...roleIds.map((id) => `• <@&${id}>`),
+      ...userIds.map((id) => `• <@${id}>`),
+    ];
     await replyEphemeral(interaction, {
-      content: cfg.summonRoleId
-        ? `Summaries are restricted to <@&${cfg.summonRoleId}> (and Manage Server).`
-        : "Anyone can request summaries.",
+      content: `Summaries are restricted to the following (plus Manage Server):\n${lines.join("\n")}`,
     });
     return;
   }

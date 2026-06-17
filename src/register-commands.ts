@@ -1,9 +1,7 @@
 import "dotenv/config";
 import { REST, Routes } from "discord.js";
-import { catchupCommand } from "./features/catchup/command.js";
 import { guildConfigCommand } from "./features/guild-config/command.js";
-import { helpCommand } from "./features/help/command.js";
-import { summaryCommand } from "./features/summary/command.js";
+import { loreCommand } from "./features/lore/command.js";
 import { config } from "./lib/config.js";
 
 /**
@@ -15,10 +13,8 @@ import { config } from "./lib/config.js";
  * globally (can take up to ~1h to propagate).
  */
 const commands: unknown[] = [
+  loreCommand.toJSON(),
   guildConfigCommand.toJSON(),
-  summaryCommand.toJSON(),
-  catchupCommand.toJSON(),
-  helpCommand.toJSON(),
 ];
 
 const rest = new REST().setToken(config.DISCORD_TOKEN);

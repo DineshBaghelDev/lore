@@ -1,4 +1,4 @@
-# API.md
+﻿# API.md
 
 > Stable contract summary. plan-feature adds entries when a new
 > endpoint/contract is planned; build-slice updates them if the
@@ -10,45 +10,58 @@
 
 ## Slash commands
 
-`/help` (guild-only, ephemeral)
-  -> embed listing every command and what it does (summary, what-did-i-miss,
-     config groups, help). Static; no service or DB access.
+Two base commands: `/lore` (user-facing summary commands) and `/lore-config`
+(admin config, gated to Manage Server at the command level so Discord hides it
+from non-admins). Subcommand groups can't nest under a third level, which is why
+config lives in its own base rather than under `/lore`.
 
-`/config channel enable [channel?: GuildText|Thread]` (perms: Manage Server, guild-only, ephemeral)
+`/lore help` (guild-only, public)
+  -> embed listing every command and what it does (lore summary, lore catch-up,
+     lore help, lore-config groups). Posted publicly in-channel; only the error
+     fallback is ephemeral. Static; no service or DB access.
+
+`/lore-config channel enable [channel?: GuildText|Thread]` (perms: Manage Server, guild-only, ephemeral)
   -> `<#id> enabled for summaries.` | error
 
-`/config channel disable [channel?: GuildText|Thread]` (perms: Manage Server, guild-only, ephemeral)
+`/lore-config channel disable [channel?: GuildText|Thread]` (perms: Manage Server, guild-only, ephemeral)
   -> `<#id> disabled.` | error
 
-`/config channel list` (perms: Manage Server, guild-only, ephemeral)
+`/lore-config channel list` (perms: Manage Server, guild-only, ephemeral)
   -> enabled channel mentions, or `No channels enabled yet.`
 
-`/config access set-role [role: Role]` (perms: Manage Server, guild-only, ephemeral)
-  -> restricts /summary and /what-did-i-miss to that role (Manage Server always allowed)
+`/lore-config access add-role [role: Role]` / `remove-role [role: Role]`
+  (perms: Manage Server, guild-only, ephemeral)
+  -> add/remove a role on the summon allow-list for /lore summary and /lore catch-up
 
-`/config access clear` (perms: Manage Server, guild-only, ephemeral)
-  -> anyone may request summaries again
+`/lore-config access add-user [user: User]` / `remove-user [user: User]`
+  (perms: Manage Server, guild-only, ephemeral)
+  -> add/remove an individual member on the summon allow-list
 
-`/config access show` (perms: Manage Server, guild-only, ephemeral)
-  -> current summon access (role mention or "anyone")
+`/lore-config access clear` (perms: Manage Server, guild-only, ephemeral)
+  -> clear the allow-list so anyone may request summaries again
 
-`/config privacy anonymize [enabled: bool]` (perms: Manage Server, guild-only, ephemeral)
+`/lore-config access show` (perms: Manage Server, guild-only, ephemeral)
+  -> current summon allow-list (role/user mentions, or "anyone"). Empty list = anyone;
+     Manage Server is always allowed.
+
+`/lore-config privacy anonymize [enabled: bool]` (perms: Manage Server, guild-only, ephemeral)
   -> on = label authors "User N"; off = use server display names
 
-`/config privacy set-retention [days: integer 1-90]` (perms: Manage Server, guild-only, ephemeral)
+`/lore-config privacy set-retention [days: integer 1-90]` (perms: Manage Server, guild-only, ephemeral)
   -> days before stale catch-up checkpoints are pruned
 
-`/config privacy delete-data [confirm: bool]` (perms: Manage Server, guild-only, ephemeral)
+`/lore-config privacy delete-data [confirm: bool]` (perms: Manage Server, guild-only, ephemeral)
   -> deletes the guild row (cascades to channel_configs + user_checkpoints);
      refuses unless `confirm: True`. No message content was ever stored.
 
-`/config privacy show` (perms: Manage Server, guild-only, ephemeral)
+`/lore-config privacy show` (perms: Manage Server, guild-only, ephemeral)
   -> current anonymize + retention settings
 
-`/summary [hours?: integer 1-168] [visible?: bool]` (guild-only, default last 24h)
+`/lore summary [hours?: integer 1-168] [visible?: bool]` (guild-only, default last 24h)
   -> structured-summary embed of the current channel's last N hours (overview +
      fields for updates, topics, decisions, open questions, action items, heated
-     convos; empty categories omitted; cap/trim noted in the embed footer)
+     convos; empty categories omitted; long summaries paginate across multiple
+     in-channel messages — content is never trimmed to fit)
    | `No messages to summarize in the last Nh.` (empty)
    | Message Content intent hint when fetched messages have no readable content
    | not-enabled hint (channel not in allow-list)
@@ -59,18 +72,20 @@
     state, summary, and any post-defer notice); with `visible: False` it is
     ephemeral and only the caller sees it. Pre-defer usage errors (not in a
     guild, unsupported channel) are always ephemeral.
-  - Fetches message content live (newest-first, stop at boundary or 500-msg cap);
-    bot/webhook messages are excluded. Content is transient, never persisted.
+  - Fetches message content live (newest-first, paging back to the time boundary —
+    the full window, no message-count cap); bot/webhook messages are excluded.
+    Content is transient, never persisted.
 
-`/what-did-i-miss [visible?: bool]` (guild-only)
+`/lore catch-up [visible?: bool]` (guild-only)
   -> structured-summary embed of the current channel since the caller's last check
    | first-check note + last-24h summary when no prior checkpoint exists
    | `You're all caught up - nothing new since your last check.` (empty)
    | Message Content intent hint | not-enabled hint | not-allowed hint
    | missing-permissions hint | ephemeral error
-  - Same ephemeral/`visible` delivery rules as `/summary`.
+  - Same ephemeral/`visible` delivery rules as `/lore summary`.
   - Per-user checkpoint keyed (guild, channel, user). Reuses the live fetch path
-    (newest-first, 500-msg cap, bots excluded; content transient). Advances the
+    (newest-first, full window with no message-count cap, bots excluded; content
+    transient). Advances the
     caller's checkpoint to request-start time on success (ok/empty/missing_content),
     never on error or when access/permission checks fail.
 
@@ -80,15 +95,24 @@
   - `enableChannel(guildId, channelId): Promise<void>`
   - `disableChannel(guildId, channelId): Promise<void>`
   - `listEnabledChannels(guildId): Promise<string[]>` - channel IDs
-  - `setSummonRole(guildId, roleId | null)`, `setAnonymize(guildId, enabled)`,
-    `setRetentionDays(guildId, days)`, `deleteGuildData(guildId)`,
-    `getGuildConfig(guildId): Promise<{ summonRoleId; anonymize; retentionDays }>`
+  - `addSummonRole(guildId, roleId)`, `removeSummonRole(guildId, roleId)`,
+    `addSummonUser(guildId, userId)`, `removeSummonUser(guildId, userId)`,
+    `clearSummonAccess(guildId)` - manage the summon allow-list (each add ensures
+    the guild row first).
+  - `getSummonPrincipals(guildId): Promise<{ roleIds; userIds }>`
+  - `setAnonymize(guildId, enabled)`, `setRetentionDays(guildId, days)`,
+    `deleteGuildData(guildId)`,
+    `getGuildConfig(guildId): Promise<{ anonymize; retentionDays }>`
+
+`guild-config/repo.ts`
+  - `loadGuildSettings(guildId): Promise<GuildSettings>` - shared reader returning the
+    summon allow-list (role/user ids) + anonymize. Used by summary & catch-up repos.
 
 `guild-config/access.ts` (shared summon gate)
-  - `memberCanSummon(summonRoleId, requester): boolean` - allow if no role configured,
-    requester has Manage Server, or requester holds the role.
-  - `getRequester(interaction): { roleIds; hasManageGuild }` - extract gate inputs.
-  - `GuildSettings` = `{ summonRoleId: string | null; anonymize: boolean }`.
+  - `memberCanSummon(settings, requester): boolean` - allow if the allow-list is empty,
+    requester has Manage Server, requester's id is listed, or requester holds a listed role.
+  - `getRequester(interaction): { userId; roleIds; hasManageGuild }` - extract gate inputs.
+  - `GuildSettings` = `{ summonRoleIds: string[]; summonUserIds: string[]; anonymize: boolean }`.
 
 `privacy/prune.ts`
   - `pruneStaleCheckpoints(repo?, now?): Promise<number>` - per guild, delete
@@ -97,7 +121,7 @@
 
 `summary/service.ts`
   - `summarize({ guildId, channelId, channel, hours, requester }): Promise<SummaryResult>`
-    where `SummaryResult` = `{ status: "ok"; summary: StructuredSummary; messageCount; capped }`
+    where `SummaryResult` = `{ status: "ok"; summary: StructuredSummary; messageCount }`
     | `{ status: "not_allowed" }` | `{ status: "not_enabled" }` | `{ status: "empty" }`
     | `{ status: "missing_content"; messageCount }` | `{ status: "missing_permissions" }`
     | `{ status: "ai_unavailable" }`.
@@ -105,26 +129,28 @@
     when every Gemini model fails (`SummaryAiUnavailableError`); other real errors throw
     (caught in command).
   - Prompt/Gemini call shared via `summary/summarize.ts` ->
-    `summarize(messages, { windowLabel, capped }): Promise<StructuredSummary>`.
+    `summarize(messages, { windowLabel, anonymize? }): Promise<StructuredSummary>`.
     Uses Gemini JSON mode (`responseMimeType: "application/json"` + `responseSchema`);
     parses/validates the response. Tries models in order (`gemini-2.5-flash` ->
     `gemini-2.5-flash-lite`), falling through on a thrown error or empty/malformed
     response; throws `SummaryAiUnavailableError` when all models fail.
-  - `summarize(messages, { windowLabel, capped, anonymize? })` - `anonymize` defaults
-    true ("User N"); false uses each message's `authorName` (server display name).
+  - `anonymize` defaults true ("User N"); false uses each message's `authorName`
+    (server display name).
   - `StructuredSummary` = `{ overview: string; updates: string[]; topics: string[];
     decisions: string[]; openQuestions: string[]; actionItems: string[];
     heatedConversations: string[] }`. Authors anonymized as "User N" unless the
     guild's anonymize toggle is off.
-  - `summary/render.ts` -> `renderSummary(summary, { capped, firstCheck? }): EmbedBuilder[]`.
+  - `summary/render.ts` -> `renderSummary(summary, { firstCheck? }): EmbedBuilder[][]`.
+    Returns one or more message pages (outer array), each a list of embeds (inner array).
     Omits empty categories and spills overflow into additional embeds (continuing a
-    category as "<Label> (cont.)") instead of dropping content, up to Discord's 10-embed
-    max; only that hard limit triggers trimming. Footers a note on the first embed when
-    output was trimmed or the 500-msg cap was hit.
+    category as "<Label> (cont.)"); when a page reaches Discord's per-message limits
+    (≤10 embeds, ≤~5800 combined chars) it opens a new page instead of dropping content.
+    First page's first embed footers the first-check note; every page is footered
+    "Page X of Y" when there is more than one page.
 
 `catchup/service.ts`
   - `catchUp({ guildId, channelId, userId, channel, requester }): Promise<CatchupResult>`
-    where `CatchupResult` = `{ status: "ok"; summary: StructuredSummary; messageCount; capped; firstCheck }`
+    where `CatchupResult` = `{ status: "ok"; summary: StructuredSummary; messageCount; firstCheck }`
     | `{ status: "not_allowed" }` | `{ status: "not_enabled" }` | `{ status: "empty"; firstCheck }`
     | `{ status: "missing_content"; messageCount }` | `{ status: "missing_permissions" }`
     | `{ status: "ai_unavailable" }`. On `ai_unavailable` the checkpoint is NOT advanced,

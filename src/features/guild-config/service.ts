@@ -1,10 +1,20 @@
-import { guildConfigRepo, type GuildConfigRepo, type GuildConfigValues } from "./repo.js";
+import {
+  guildConfigRepo,
+  type GuildConfigRepo,
+  type GuildConfigValues,
+  type SummonPrincipals,
+} from "./repo.js";
 
 export interface GuildConfigService {
   enableChannel(guildId: string, channelId: string): Promise<void>;
   disableChannel(guildId: string, channelId: string): Promise<void>;
   listEnabledChannels(guildId: string): Promise<string[]>;
-  setSummonRole(guildId: string, roleId: string | null): Promise<void>;
+  addSummonRole(guildId: string, roleId: string): Promise<void>;
+  removeSummonRole(guildId: string, roleId: string): Promise<void>;
+  addSummonUser(guildId: string, userId: string): Promise<void>;
+  removeSummonUser(guildId: string, userId: string): Promise<void>;
+  clearSummonAccess(guildId: string): Promise<void>;
+  getSummonPrincipals(guildId: string): Promise<SummonPrincipals>;
   setAnonymize(guildId: string, enabled: boolean): Promise<void>;
   setRetentionDays(guildId: string, days: number): Promise<void>;
   getGuildConfig(guildId: string): Promise<GuildConfigValues>;
@@ -28,8 +38,31 @@ export function createGuildConfigService(repo: GuildConfigRepo = guildConfigRepo
       return repo.getEnabledChannels(guildId);
     },
 
-    async setSummonRole(guildId, roleId) {
-      await repo.setSummonRole(guildId, roleId);
+    async addSummonRole(guildId, roleId) {
+      // ensureGuild first: summon_principals has an FK to guilds.
+      await repo.ensureGuild(guildId);
+      await repo.addSummonPrincipal(guildId, "role", roleId);
+    },
+
+    async removeSummonRole(guildId, roleId) {
+      await repo.removeSummonPrincipal(guildId, "role", roleId);
+    },
+
+    async addSummonUser(guildId, userId) {
+      await repo.ensureGuild(guildId);
+      await repo.addSummonPrincipal(guildId, "user", userId);
+    },
+
+    async removeSummonUser(guildId, userId) {
+      await repo.removeSummonPrincipal(guildId, "user", userId);
+    },
+
+    async clearSummonAccess(guildId) {
+      await repo.clearSummonPrincipals(guildId);
+    },
+
+    async getSummonPrincipals(guildId) {
+      return repo.getSummonPrincipals(guildId);
     },
 
     async setAnonymize(guildId, enabled) {

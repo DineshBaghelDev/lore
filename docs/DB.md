@@ -11,14 +11,23 @@
 
 `guilds`
   - `id` (text PK, Discord guild snowflake), `created_at`
-  - `summon_role_id` (text, nullable, mig 0003) — role allowed to request summaries;
-    NULL means everyone may summon (Manage Server always may).
+  - `summon_role_id` — removed in mig 0005; replaced by the `summon_principals`
+    allow-list (was added in mig 0003).
   - `anonymize` (bool, default true, mig 0004) — when true, summaries label authors
     "User N"; when false, prompts use members' server display names.
   - `retention_days` (int, default 7, mig 0004) — stale `user_checkpoints` are pruned
     after this many days by the worker's periodic sweep.
   - Anchor row per server. Settable columns are written via upsert (only the changed
     column), so other settings keep their values.
+  - RLS: enabled, no policies (deny anon/authenticated; service role bypasses).
+
+`summon_principals`
+  - `guild_id` (text FK to `guilds.id`, on delete cascade), `principal_type`
+    (text, `'role'` | `'user'`), `principal_id` (text), `created_at`
+  - PK (`guild_id`, `principal_type`, `principal_id`). Allow-list of who may request
+    summaries (mig 0005). Empty list for a guild = everyone may summon (Manage Server
+    always may); non-empty = only listed roles/users (or Manage Server).
+  - No extra index: PK serves the per-guild read.
   - RLS: enabled, no policies (deny anon/authenticated; service role bypasses).
 
 `channel_configs`
@@ -33,7 +42,7 @@
   - `guild_id` (text FK to `guilds.id`, on delete cascade), `channel_id` (text),
     `user_id` (text), `last_checked_at` (timestamptz), `created_at`, `updated_at`
   - PK (`guild_id`, `channel_id`, `user_id`). Per-user catch-up boundary for
-    `/what-did-i-miss`; timestamp only, no message content.
+    `/lore catch-up`; timestamp only, no message content.
   - No extra index: PK serves the point read by (guild, channel, user).
   - `updated_at` set by repo on each write (no trigger).
   - RLS: enabled, no policies (deny anon/authenticated; service role bypasses).

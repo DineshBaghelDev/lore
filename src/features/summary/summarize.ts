@@ -44,7 +44,6 @@ export interface SummaryAiClient {
 
 export type SummarizeOptions = {
   windowLabel: string;
-  capped: boolean;
   /** Anonymize authors as "User N". Defaults to true when omitted. */
   anonymize?: boolean;
 };
@@ -187,9 +186,6 @@ function buildPrompt(messages: FetchedSummaryMessage[], options: SummarizeOption
     "- actionItems: concrete tasks or follow-ups, naming the owner when clear.",
     "- heatedConversations: heated, contentious, or otherwise notable exchanges.",
     "Use short, specific bullet strings. Leave an array empty when nothing fits. Do not invent details.",
-    options.capped
-      ? "Note: this sample hit the 500-message cap, so older messages in the range may be omitted."
-      : "",
     "",
     "Messages:",
     lines.join("\n"),

@@ -6,22 +6,30 @@ import { PermissionFlagsBits, type ChatInputCommandInteraction } from "discord.j
  * and anonymization rules.
  */
 export type GuildSettings = {
-  summonRoleId: string | null;
+  summonRoleIds: string[];
+  summonUserIds: string[];
   anonymize: boolean;
 };
 
 /** The invoking member, reduced to what the summon gate needs. */
 export type Requester = {
+  userId: string;
   roleIds: string[];
   hasManageGuild: boolean;
 };
 
 /**
- * Decide whether a member may request summaries. No configured role means
- * everyone may summon; otherwise the member needs that role or Manage Server.
+ * Decide whether a member may request summaries. An empty allow-list (no roles
+ * and no users configured) means everyone may summon; otherwise the member must
+ * be listed by user id, hold a listed role, or have Manage Server.
  */
-export function memberCanSummon(summonRoleId: string | null, requester: Requester): boolean {
-  if (summonRoleId === null) {
+export function memberCanSummon(
+  settings: Pick<GuildSettings, "summonRoleIds" | "summonUserIds">,
+  requester: Requester,
+): boolean {
+  const { summonRoleIds, summonUserIds } = settings;
+
+  if (summonRoleIds.length === 0 && summonUserIds.length === 0) {
     return true;
   }
 
@@ -29,12 +37,17 @@ export function memberCanSummon(summonRoleId: string | null, requester: Requeste
     return true;
   }
 
-  return requester.roleIds.includes(summonRoleId);
+  if (summonUserIds.includes(requester.userId)) {
+    return true;
+  }
+
+  return requester.roleIds.some((roleId) => summonRoleIds.includes(roleId));
 }
 
 /** Extract the summon-gate inputs from a slash-command interaction. */
 export function getRequester(interaction: ChatInputCommandInteraction): Requester {
   return {
+    userId: interaction.user.id,
     roleIds: getMemberRoleIds(interaction),
     hasManageGuild: interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ?? false,
   };

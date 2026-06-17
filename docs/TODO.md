@@ -11,10 +11,20 @@
 # In Progress
 
 # Done
+- [x] Namespace all commands: `/lore` base (summary, catch-up, help subcommands) + `/lore-config` base (admin channel/access/privacy groups); rewired registration + dispatch, rewrote /lore help text
+- [x] Remove the 500-message fetch cap — summarize the full requested window so older in-range messages are never omitted (drops the now-dead `capped` flag/footer/prompt-note plumbing across fetch, summary/catchup services, summarize, render)
+- [x] Paginate long summaries across multiple messages instead of trimming at the 10-embed cap
+  - [x] `render.ts`: build all embeds without the 10-embed trim cap; group into message pages (≤10 embeds, ≤~5800 combined chars/page); add "Page X of Y" footer; drop the "trimmed to fit" note
+  - [x] `summary/command.ts`: send each page (channel.send loop when visible; editReply + ephemeral followUp loop when private)
+  - [x] `catchup/command.ts`: same multi-page send
+  - [x] Tests: update render + both command tests for the paged shape; add a many-page case asserting nothing is dropped
+  - [x] Docs: API.md renderSummary contract + /summary, /what-did-i-miss footer notes
 - [x] `/help` command listing every command and what it does
 - [x] Public-by-default delivery of summaries (`visible` flag defaults to True; set False for a private summary)
 - [x] Privacy controls (configurable retention default 7d, anonymize toggle, delete-server-data)
 - [x] Access control (admin-configurable summon role) + graceful permission-failure handling
+  - [x] Symmetric grant/revoke: `summon_principals` allow-list (roles + users) replacing the
+        single `summon_role_id` column (mig 0005); `access add-role/remove-role/add-user/remove-user/clear/show`
 - [x] Ephemeral loading/errors + `visible` flag controlling public vs. private summary delivery
 - [x] Structured summary generation via Gemini (updates, topics, decisions, open questions, action items, heated convos)
 - [x] Bot skeleton & deploy (discord.js gateway, slash-command registration, Supabase + Gemini clients, Railway worker, env config)

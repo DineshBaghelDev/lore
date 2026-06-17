@@ -1,14 +1,16 @@
 import {
   EmbedBuilder,
   MessageFlags,
-  SlashCommandBuilder,
+  SlashCommandSubcommandBuilder,
   type ChatInputCommandInteraction,
 } from "discord.js";
 
-export const helpCommand = new SlashCommandBuilder()
-  .setName("help")
-  .setDescription("Show what each AI summarizer command does.")
-  .setDMPermission(false);
+// Configures the `/lore help` subcommand on the shared `/lore` base command.
+export function buildHelpSubcommand(
+  subcommand: SlashCommandSubcommandBuilder,
+): SlashCommandSubcommandBuilder {
+  return subcommand.setName("help").setDescription("Show what each AI summarizer command does.");
+}
 
 export async function handleHelpCommand(
   interaction: ChatInputCommandInteraction,
@@ -22,31 +24,33 @@ export async function handleHelpCommand(
       )
       .addFields(
         {
-          name: "/summary [hours] [visible]",
+          name: "/lore summary [hours] [visible]",
           value:
             "Summarize recent messages in this channel. `hours` (1–168) sets the window; defaults to the last 24h. " +
             "Posts in the channel by default — set `visible: False` to keep it private to you.",
         },
         {
-          name: "/what-did-i-miss [visible]",
+          name: "/lore catch-up [visible]",
           value:
             "Catch up on this channel since your last check. " +
             "Posts in the channel by default — set `visible: False` to keep it private to you.",
         },
         {
-          name: "/config  (Manage Server only)",
-          value:
-            "• `channel enable|disable|list` — choose which channels can be summarized.\n" +
-            "• `access set-role|clear|show` — control who may request summaries.\n" +
-            "• `privacy anonymize|set-retention|delete-data|show` — anonymization, checkpoint retention, and data deletion.",
+          name: "/lore help",
+          value: "Show this message.",
         },
         {
-          name: "/help",
-          value: "Show this message.",
+          name: "/lore-config  (Manage Server only)",
+          value:
+            "• `channel enable|disable|list` — choose which channels can be summarized.\n" +
+            "• `access add-role|remove-role|add-user|remove-user|clear|show` — control who may request summaries.\n" +
+            "• `privacy anonymize|set-retention|delete-data|show` — anonymization, checkpoint retention, and data deletion.",
         },
       );
 
-    await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+    // Help is public by default so it can be shared in-channel; only the
+    // error fallback below stays ephemeral.
+    await interaction.reply({ embeds: [embed] });
   } catch (err) {
     console.error("Failed to handle help command:", err);
     if (!interaction.replied && !interaction.deferred) {

@@ -1,7 +1,6 @@
 import { DiscordAPIError, RESTJSONErrorCodes } from "discord.js";
 import type { Collection, FetchMessagesOptions, Snowflake } from "discord.js";
 
-export const summaryFetchLimit = 500;
 const pageSize = 100;
 
 export type FetchableMessage = {
@@ -31,25 +30,25 @@ export type FetchedSummaryMessage = {
   createdTimestamp: number;
 };
 
-export type FetchMessagesSinceResult = {
-  messages: FetchedSummaryMessage[];
-  capped: boolean;
-};
-
+/**
+ * Fetch every non-bot message in the channel newer than `since`, paging
+ * backwards through Discord 100 at a time (the API's per-call max) until the
+ * time boundary is reached or there is no older history. The full window is
+ * returned — no message-count cap — so summaries never silently omit older
+ * messages in range.
+ */
 export async function fetchMessagesSince(
   channel: MessageFetchChannel,
   since: Date,
-  limit = summaryFetchLimit,
-): Promise<FetchMessagesSinceResult> {
+): Promise<FetchedSummaryMessage[]> {
   const messages: FetchedSummaryMessage[] = [];
   const sinceTimestamp = since.getTime();
   let before: Snowflake | undefined;
   let reachedBoundary = false;
 
-  while (messages.length < limit && !reachedBoundary) {
-    const remaining = limit - messages.length;
+  while (!reachedBoundary) {
     const batch = await channel.messages.fetch({
-      limit: Math.min(pageSize, remaining),
+      limit: pageSize,
       before,
       cache: false,
     });
@@ -77,10 +76,6 @@ export async function fetchMessagesSince(
           createdTimestamp: message.createdTimestamp,
         });
       }
-
-      if (messages.length >= limit) {
-        break;
-      }
     }
 
     if (!oldestId || before === oldestId) {
@@ -90,10 +85,7 @@ export async function fetchMessagesSince(
     before = oldestId;
   }
 
-  return {
-    messages,
-    capped: messages.length >= limit && !reachedBoundary,
-  };
+  return messages;
 }
 
 /** Best available display name for a message author (server nick > global > username > id). */

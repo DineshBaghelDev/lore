@@ -37,11 +37,11 @@ vi.mock("./repo.js", () => ({
     getCheckpoint: vi.fn(async () => null),
     setCheckpoint: vi.fn(async () => undefined),
     isChannelEnabled: vi.fn(async () => true),
-    getGuildSettings: vi.fn(async () => ({ summonRoleId: null, anonymize: true })),
+    getGuildSettings: vi.fn(async () => ({ summonRoleIds: [], summonUserIds: [], anonymize: true })),
   },
 }));
 
-const anyoneRequester = { roleIds: [], hasManageGuild: false };
+const anyoneRequester = { userId: "user-self", roleIds: [], hasManageGuild: false };
 
 describe("catch-up service", () => {
   let repo: CatchupRepo;
@@ -55,7 +55,7 @@ describe("catch-up service", () => {
       getCheckpoint: vi.fn(async () => null),
       setCheckpoint: vi.fn(async () => undefined),
       isChannelEnabled: vi.fn(async () => true),
-      getGuildSettings: vi.fn(async () => ({ summonRoleId: null, anonymize: true })),
+      getGuildSettings: vi.fn(async () => ({ summonRoleIds: [], summonUserIds: [], anonymize: true })),
     };
     ai = {
       models: {
@@ -87,7 +87,6 @@ describe("catch-up service", () => {
       status: "ok",
       summary: catchupSummary,
       messageCount: 1,
-      capped: false,
       firstCheck: true,
     });
 
@@ -281,7 +280,6 @@ describe("catch-up command", () => {
         status: "ok" as const,
         summary: catchupSummary,
         messageCount: 2,
-        capped: false,
         firstCheck: true,
       })),
     };
@@ -298,7 +296,7 @@ describe("catch-up command", () => {
       channelId: "channel-1",
       userId: "user-9",
       channel: interaction.channel,
-      requester: { roleIds: [], hasManageGuild: false },
+      requester: { userId: "user-9", roleIds: [], hasManageGuild: false },
     });
 
     const reply = editReply.mock.calls[0]?.[0] as unknown as {

@@ -1,7 +1,7 @@
 import {
   ChannelType,
   MessageFlags,
-  SlashCommandBuilder,
+  SlashCommandSubcommandBuilder,
   type ChatInputCommandInteraction,
   type InteractionReplyOptions,
 } from "discord.js";
@@ -16,16 +16,20 @@ const allowedChannelTypes = new Set<ChannelType>([
   ChannelType.AnnouncementThread,
 ]);
 
-export const catchupCommand = new SlashCommandBuilder()
-  .setName("what-did-i-miss")
-  .setDescription("Catch up on this channel since your last check.")
-  .setDMPermission(false)
-  .addBooleanOption((option) =>
-    option
-      .setName("visible")
-      .setDescription("Post in the channel for everyone (default). Set False to keep it private to you.")
-      .setRequired(false),
-  );
+// Configures the `/lore catch-up` subcommand on the shared `/lore` base command.
+export function buildCatchupSubcommand(
+  subcommand: SlashCommandSubcommandBuilder,
+): SlashCommandSubcommandBuilder {
+  return subcommand
+    .setName("catch-up")
+    .setDescription("Catch up on this channel since your last check.")
+    .addBooleanOption((option) =>
+      option
+        .setName("visible")
+        .setDescription("Post in the channel for everyone (default). Set False to keep it private to you.")
+        .setRequired(false),
+    );
+}
 
 export async function handleCatchupCommand(
   interaction: ChatInputCommandInteraction,
@@ -127,18 +131,26 @@ async function handleCatchupCommandInner(
     return;
   }
 
-  const embeds = renderSummary(result.summary, { capped: result.capped, firstCheck: result.firstCheck });
+  const pages = renderSummary(result.summary, { firstCheck: result.firstCheck });
 
   if (visible) {
-    // Post the summary as a normal channel message so it is reliably public and
+    // Post the summary as normal channel messages so it is reliably public and
     // persistent — an interaction follow-up tied to an ephemeral defer can flash
-    // and vanish — then confirm privately via the ephemeral reply.
-    await channel.send({ embeds });
+    // and vanish. Long summaries span multiple pages, sent in order.
+    for (const embeds of pages) {
+      await channel.send({ embeds });
+    }
     await respond(interaction, { content: "Catch-up posted in the channel. ✅" });
     return;
   }
 
-  await respond(interaction, { embeds });
+  // Private: the deferred ephemeral reply carries the first page; any extra
+  // pages follow as further ephemeral messages so nothing is dropped.
+  await respond(interaction, { embeds: pages[0] });
+
+  for (const embeds of pages.slice(1)) {
+    await interaction.followUp({ embeds, flags: MessageFlags.Ephemeral });
+  }
 }
 
 // Once the interaction is deferred (always ephemerally), edit that ephemeral

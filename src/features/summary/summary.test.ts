@@ -43,11 +43,11 @@ vi.mock("../../lib/gemini.js", () => ({
 vi.mock("./repo.js", () => ({
   summaryRepo: {
     isChannelEnabled: vi.fn(async () => true),
-    getGuildSettings: vi.fn(async () => ({ summonRoleId: null, anonymize: true })),
+    getGuildSettings: vi.fn(async () => ({ summonRoleIds: [], summonUserIds: [], anonymize: true })),
   },
 }));
 
-const anyoneRequester = { roleIds: [], hasManageGuild: false };
+const anyoneRequester = { userId: "user-self", roleIds: [], hasManageGuild: false };
 
 describe("summary service", () => {
   let repo: SummaryRepo;
@@ -59,7 +59,7 @@ describe("summary service", () => {
 
     repo = {
       isChannelEnabled: vi.fn(async () => true),
-      getGuildSettings: vi.fn(async () => ({ summonRoleId: null, anonymize: true })),
+      getGuildSettings: vi.fn(async () => ({ summonRoleIds: [], summonUserIds: [], anonymize: true })),
     };
     ai = {
       models: {
@@ -92,7 +92,6 @@ describe("summary service", () => {
       status: "ok",
       summary: sampleSummary,
       messageCount: 2,
-      capped: false,
     });
 
     expect(repo.isChannelEnabled).toHaveBeenCalledWith("guild-1", "channel-1");
@@ -169,7 +168,7 @@ describe("summary service", () => {
   });
 
   it("returns not_allowed when the requester lacks the summon role", async () => {
-    repo.getGuildSettings = vi.fn(async () => ({ summonRoleId: "role-1", anonymize: true }));
+    repo.getGuildSettings = vi.fn(async () => ({ summonRoleIds: ["role-1"], summonUserIds: [], anonymize: true }));
     const channel = createChannel([message("1", "Hi", "2026-06-17T11:30:00.000Z", "user-1")]);
     const service = createSummaryService(repo, ai);
 
@@ -179,7 +178,7 @@ describe("summary service", () => {
         channelId: "channel-1",
         channel,
         hours: 24,
-        requester: { roleIds: ["role-other"], hasManageGuild: false },
+        requester: { userId: "user-self", roleIds: ["role-other"], hasManageGuild: false },
       }),
     ).resolves.toEqual({ status: "not_allowed" });
 
@@ -189,7 +188,7 @@ describe("summary service", () => {
   });
 
   it("allows a member holding the configured summon role", async () => {
-    repo.getGuildSettings = vi.fn(async () => ({ summonRoleId: "role-1", anonymize: true }));
+    repo.getGuildSettings = vi.fn(async () => ({ summonRoleIds: ["role-1"], summonUserIds: [], anonymize: true }));
     const channel = createChannel([message("1", "Hi", "2026-06-17T11:30:00.000Z", "user-1")]);
     const service = createSummaryService(repo, ai);
 
@@ -199,7 +198,7 @@ describe("summary service", () => {
         channelId: "channel-1",
         channel,
         hours: 24,
-        requester: { roleIds: ["role-1"], hasManageGuild: false },
+        requester: { userId: "user-self", roleIds: ["role-1"], hasManageGuild: false },
       }),
     ).resolves.toMatchObject({ status: "ok" });
   });
@@ -257,7 +256,7 @@ describe("summary service", () => {
 });
 
 describe("fetchMessagesSince", () => {
-  it("caps transient fetches at 500 messages", async () => {
+  it("fetches every message in the window with no count cap", async () => {
     const messages = Array.from({ length: 600 }, (_, index) =>
       message(
         String(1_000 - index),
@@ -270,9 +269,23 @@ describe("fetchMessagesSince", () => {
 
     const result = await fetchMessagesSince(channel, new Date("2026-06-17T00:00:00.000Z"));
 
-    expect(result.messages).toHaveLength(500);
-    expect(result.capped).toBe(true);
-    expect(channel.messages.fetch).toHaveBeenCalledTimes(5);
+    // All 600 in-window messages are returned, not capped at the old 500 limit.
+    expect(result).toHaveLength(600);
+    // Paged 100 at a time (6 full pages) plus one final empty fetch that ends it.
+    expect(channel.messages.fetch).toHaveBeenCalledTimes(7);
+  });
+
+  it("stops paging once a message older than the window is reached", async () => {
+    const messages = [
+      message("3", "in window", "2026-06-17T11:30:00.000Z", "user-1"),
+      message("2", "in window", "2026-06-17T11:00:00.000Z", "user-2"),
+      message("1", "too old", "2026-06-16T11:00:00.000Z", "user-1"),
+    ];
+    const channel = createChannel(messages);
+
+    const result = await fetchMessagesSince(channel, new Date("2026-06-17T00:00:00.000Z"));
+
+    expect(result.map((m) => m.id)).toEqual(["3", "2"]);
   });
 });
 
@@ -303,7 +316,7 @@ describe("summarize", () => {
     );
 
     await expect(
-      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
+      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)" }, ai),
     ).resolves.toEqual({
       overview: "Quick recap",
       updates: ["Shipped v2"],
@@ -319,7 +332,7 @@ describe("summarize", () => {
     const ai = aiReturning(JSON.stringify({ overview: "Only an overview" }));
 
     await expect(
-      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
+      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)" }, ai),
     ).resolves.toEqual({
       overview: "Only an overview",
       updates: [],
@@ -339,7 +352,7 @@ describe("summarize", () => {
     const ai: SummaryAiClient = { models: { generateContent } };
 
     await expect(
-      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
+      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)" }, ai),
     ).resolves.toEqual(sampleSummary);
 
     expect(generateContent).toHaveBeenCalledTimes(2);
@@ -361,7 +374,7 @@ describe("summarize", () => {
     const ai: SummaryAiClient = { models: { generateContent } };
 
     await expect(
-      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
+      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)" }, ai),
     ).resolves.toEqual(sampleSummary);
 
     expect(generateContent).toHaveBeenCalledTimes(2);
@@ -372,7 +385,7 @@ describe("summarize", () => {
     const ai: SummaryAiClient = { models: { generateContent } };
 
     await expect(
-      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
+      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)" }, ai),
     ).rejects.toBeInstanceOf(SummaryAiUnavailableError);
 
     expect(generateContent).toHaveBeenCalledTimes(2);
@@ -382,14 +395,14 @@ describe("summarize", () => {
     const ai = aiReturning("   ");
 
     await expect(
-      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
+      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)" }, ai),
     ).rejects.toBeInstanceOf(SummaryAiUnavailableError);
   });
 
   it("anonymizes authors as User N by default", async () => {
     const ai = aiReturning(sampleSummaryJson);
 
-    await summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai);
+    await summarize([inputMessage], { windowLabel: "from the last 1 hour(s)" }, ai);
 
     expect(ai.models.generateContent).toHaveBeenCalledWith(
       expect.objectContaining({ contents: expect.stringContaining("User 1: Shipping Friday") }),
@@ -404,7 +417,7 @@ describe("summarize", () => {
 
     await summarize(
       [inputMessage],
-      { windowLabel: "from the last 1 hour(s)", capped: false, anonymize: false },
+      { windowLabel: "from the last 1 hour(s)", anonymize: false },
       ai,
     );
 
@@ -416,10 +429,11 @@ describe("summarize", () => {
 
 describe("renderSummary", () => {
   it("omits empty categories and renders populated ones as bullets", () => {
-    const embeds = renderSummary(sampleSummary, { capped: false });
+    const pages = renderSummary(sampleSummary, {});
 
-    expect(embeds).toHaveLength(1);
-    const data = embeds[0]!.toJSON();
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toHaveLength(1);
+    const data = pages[0]![0]!.toJSON();
 
     expect(data.description).toBe("Here is what mattered.");
     expect(data.fields?.map((field) => field.name)).toEqual(["Updates", "Topics"]);
@@ -428,7 +442,7 @@ describe("renderSummary", () => {
   });
 
   it("falls back to a placeholder overview when nothing is substantive", () => {
-    const embeds = renderSummary(
+    const pages = renderSummary(
       {
         overview: "",
         updates: [],
@@ -438,76 +452,87 @@ describe("renderSummary", () => {
         actionItems: [],
         heatedConversations: [],
       },
-      { capped: false },
+      {},
     );
 
-    expect(embeds).toHaveLength(1);
-    expect(embeds[0]!.toJSON().description).toBe("Not much substantive activity to report.");
-    expect(embeds[0]!.toJSON().fields ?? []).toHaveLength(0);
+    expect(pages).toHaveLength(1);
+    const data = pages[0]![0]!.toJSON();
+    expect(data.description).toBe("Not much substantive activity to report.");
+    expect(data.fields ?? []).toHaveLength(0);
   });
 
-  it("notes cap and first-check in the footer without trimming when it fits", () => {
+  it("notes first-check in the footer without trimming when it fits", () => {
     const manyUpdates = Array.from({ length: 12 }, (_, index) => `update ${index}`);
-    const embeds = renderSummary(
+    const pages = renderSummary(
       { ...sampleSummary, updates: manyUpdates },
-      { capped: true, firstCheck: true },
+      { firstCheck: true },
     );
-    const data = embeds[0]!.toJSON();
+
+    // All 12 short updates fit in one embed on one page — nothing is dropped.
+    expect(pages).toHaveLength(1);
+    const data = pages[0]![0]!.toJSON();
 
     expect(data.footer?.text).toContain("First check here");
-    expect(data.footer?.text).toContain("500-message cap");
     expect(data.footer?.text).not.toContain("trimmed");
-    // All 12 short updates fit in one embed now — nothing is dropped.
+    // Single page, so no "Page X of Y" marker.
+    expect(data.footer?.text).not.toContain("Page");
     expect(data.fields?.[0]?.value.split("\n")).toHaveLength(12);
   });
 
   it("keeps every field value at or below Discord's 1024 limit", () => {
     const longItems = Array.from({ length: 8 }, () => "x".repeat(200));
-    const embeds = renderSummary({ ...sampleSummary, topics: longItems }, { capped: false });
+    const pages = renderSummary({ ...sampleSummary, topics: longItems }, {});
 
-    for (const embed of embeds) {
+    for (const embed of pages.flat()) {
       for (const field of embed.toJSON().fields ?? []) {
         expect(field.value.length).toBeLessThanOrEqual(1024);
       }
     }
   });
 
-  it("spills overflow into additional embeds without dropping any bullets", () => {
+  it("paginates overflow across multiple messages without dropping any bullets", () => {
     // A field value caps at ~1000 chars (≈ two ~450-char bullets), and an embed
     // caps at ~5500. Sixteen such bullets total well over one embed's budget, so
-    // they pack into continuation fields and spill into a second embed — while
-    // staying well under the 10-embed max.
+    // they pack into continuation fields, spill into more embeds, and — because a
+    // message caps at ~5800 combined chars — those embeds split across pages.
     const bulletCount = 16;
     const bullets = Array.from({ length: bulletCount }, (_, index) =>
       `${index}-${"y".repeat(450)}`,
     );
-    const embeds = renderSummary({ ...sampleSummary, topics: bullets }, { capped: false });
+    const pages = renderSummary({ ...sampleSummary, topics: bullets }, {});
 
-    expect(embeds.length).toBeGreaterThan(1);
-    expect(embeds.length).toBeLessThanOrEqual(10);
+    // Overflow spans more than one page, and every page is footered "Page X of Y".
+    expect(pages.length).toBeGreaterThan(1);
+    pages.forEach((page, index) => {
+      expect(page[0]!.toJSON().footer?.text).toContain(`Page ${index + 1} of ${pages.length}`);
+    });
 
-    // No "trimmed" note: everything fit across the embeds.
-    expect(embeds[0]!.toJSON().footer?.text).toBeUndefined();
-
-    // Every embed stays under Discord's per-embed and per-field ceilings.
-    for (const embed of embeds) {
-      const data = embed.toJSON();
-      const fields = data.fields ?? [];
-      let total = (data.title?.length ?? 0) + (data.description?.length ?? 0);
-      for (const field of fields) {
-        expect(field.value.length).toBeLessThanOrEqual(1024);
-        total += field.name.length + field.value.length;
+    // Every page stays within Discord's per-message limits (≤10 embeds, ≤6000
+    // combined chars) and every field under the per-field ceiling.
+    for (const page of pages) {
+      expect(page.length).toBeLessThanOrEqual(10);
+      let pageTotal = 0;
+      for (const embed of page) {
+        const data = embed.toJSON();
+        pageTotal += (data.title?.length ?? 0) + (data.description?.length ?? 0);
+        pageTotal += data.footer?.text.length ?? 0;
+        for (const field of data.fields ?? []) {
+          expect(field.value.length).toBeLessThanOrEqual(1024);
+          pageTotal += field.name.length + field.value.length;
+        }
       }
-      expect(total).toBeLessThanOrEqual(6000);
+      expect(pageTotal).toBeLessThanOrEqual(6000);
     }
 
-    // Reassemble the Topics bullets across all embeds and confirm each input
+    // Reassemble the Topics bullets across all pages and confirm each input
     // bullet's identifying prefix survives — nothing was dropped.
-    const renderedTopicValues = embeds
+    const allBulletLines = pages
+      .flat()
       .flatMap((embed) => embed.toJSON().fields ?? [])
       .filter((field) => field.name === "Topics" || field.name === "Topics (cont.)")
-      .map((field) => field.value);
-    const allBulletLines = renderedTopicValues.join("\n").split("\n");
+      .map((field) => field.value)
+      .join("\n")
+      .split("\n");
 
     expect(allBulletLines).toHaveLength(bulletCount);
     for (let i = 0; i < bulletCount; i += 1) {
@@ -515,11 +540,11 @@ describe("renderSummary", () => {
     }
   });
 
-  it("never exceeds Discord's 6000-char embed ceiling when many categories are full", () => {
+  it("never exceeds Discord's 6000-char message ceiling when many categories are full", () => {
     // A large overview plus several packed categories forces multiple full fields
-    // into the same embed. The per-embed budget check must account for a field's
-    // already-accumulated value; otherwise a committed embed blows past 6000 and
-    // Discord rejects the whole message.
+    // and multiple embeds. Each embed must stay under 6000, and each page (the
+    // real Discord message) must stay under 6000 combined — otherwise the whole
+    // message is rejected.
     const items = Array.from({ length: 12 }, (_, i) => `${i}-${"z".repeat(120)}`);
     const summary = {
       overview: "o".repeat(3500),
@@ -531,22 +556,28 @@ describe("renderSummary", () => {
       heatedConversations: items,
     };
 
-    const embeds = renderSummary(summary, { capped: false });
+    const pages = renderSummary(summary, {});
 
-    expect(embeds.length).toBeLessThanOrEqual(10);
-    for (const embed of embeds) {
-      const data = embed.toJSON();
-      let total = (data.title?.length ?? 0) + (data.description?.length ?? 0);
-      for (const field of data.fields ?? []) {
-        expect(field.value.length).toBeLessThanOrEqual(1024);
-        total += field.name.length + field.value.length;
+    for (const page of pages) {
+      expect(page.length).toBeLessThanOrEqual(10);
+      let pageTotal = 0;
+      for (const embed of page) {
+        const data = embed.toJSON();
+        let embedTotal = (data.title?.length ?? 0) + (data.description?.length ?? 0);
+        embedTotal += data.footer?.text.length ?? 0;
+        for (const field of data.fields ?? []) {
+          expect(field.value.length).toBeLessThanOrEqual(1024);
+          embedTotal += field.name.length + field.value.length;
+        }
+        expect(embedTotal).toBeLessThanOrEqual(6000);
+        pageTotal += embedTotal;
       }
-      total += data.footer?.text.length ?? 0;
-      expect(total).toBeLessThanOrEqual(6000);
+      expect(pageTotal).toBeLessThanOrEqual(6000);
     }
 
     // Nothing dropped: every bullet across all six categories survives.
-    const renderedLines = embeds
+    const renderedLines = pages
+      .flat()
       .flatMap((embed) => embed.toJSON().fields ?? [])
       .map((field) => field.value)
       .join("\n")
@@ -564,7 +595,6 @@ describe("summary command", () => {
         status: "ok" as const,
         summary: sampleSummary,
         messageCount: 3,
-        capped: false,
       })),
     };
   });

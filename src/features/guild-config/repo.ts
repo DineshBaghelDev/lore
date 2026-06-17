@@ -1,16 +1,26 @@
 import { db } from "../../lib/db.js";
+import type { GuildSettings } from "./access.js";
 
 export type GuildConfigValues = {
-  summonRoleId: string | null;
   anonymize: boolean;
   retentionDays: number;
+};
+
+export type SummonPrincipalType = "role" | "user";
+
+export type SummonPrincipals = {
+  roleIds: string[];
+  userIds: string[];
 };
 
 export interface GuildConfigRepo {
   ensureGuild(guildId: string): Promise<void>;
   setChannelEnabled(guildId: string, channelId: string, enabled: boolean): Promise<void>;
   getEnabledChannels(guildId: string): Promise<string[]>;
-  setSummonRole(guildId: string, roleId: string | null): Promise<void>;
+  addSummonPrincipal(guildId: string, type: SummonPrincipalType, id: string): Promise<void>;
+  removeSummonPrincipal(guildId: string, type: SummonPrincipalType, id: string): Promise<void>;
+  clearSummonPrincipals(guildId: string): Promise<void>;
+  getSummonPrincipals(guildId: string): Promise<SummonPrincipals>;
   setAnonymize(guildId: string, enabled: boolean): Promise<void>;
   setRetentionDays(guildId: string, days: number): Promise<void>;
   getGuildConfig(guildId: string): Promise<GuildConfigValues>;
@@ -21,6 +31,51 @@ function failOnError(error: { message: string } | null, action: string): void {
   if (error) {
     throw new Error(`${action}: ${error.message}`);
   }
+}
+
+/**
+ * Read the gate inputs for a guild: the summon allow-list (split into role and
+ * user ids) plus the anonymize flag. Shared by the summary and catch-up repos
+ * so both honor the same access rules with one source of truth.
+ */
+export async function loadGuildSettings(guildId: string): Promise<GuildSettings> {
+  const { data, error } = await db
+    .from("guilds")
+    .select("anonymize")
+    .eq("id", guildId)
+    .maybeSingle();
+
+  failOnError(error, "Failed to read guild settings");
+
+  const principals = await loadSummonPrincipals(guildId);
+
+  return {
+    summonRoleIds: principals.roleIds,
+    summonUserIds: principals.userIds,
+    anonymize: data?.anonymize ?? true,
+  };
+}
+
+async function loadSummonPrincipals(guildId: string): Promise<SummonPrincipals> {
+  const { data, error } = await db
+    .from("summon_principals")
+    .select("principal_type, principal_id")
+    .eq("guild_id", guildId);
+
+  failOnError(error, "Failed to read summon allow-list");
+
+  const roleIds: string[] = [];
+  const userIds: string[] = [];
+
+  for (const row of data ?? []) {
+    if (row.principal_type === "role") {
+      roleIds.push(row.principal_id);
+    } else if (row.principal_type === "user") {
+      userIds.push(row.principal_id);
+    }
+  }
+
+  return { roleIds, userIds };
 }
 
 export const guildConfigRepo: GuildConfigRepo = {
@@ -60,14 +115,35 @@ export const guildConfigRepo: GuildConfigRepo = {
     return (data ?? []).map((row) => row.channel_id);
   },
 
-  async setSummonRole(guildId, roleId) {
-    // Upsert only the relevant column: on insert other guild settings take
-    // their defaults; on conflict the rest are preserved.
-    const { error } = await db
-      .from("guilds")
-      .upsert({ id: guildId, summon_role_id: roleId }, { onConflict: "id" });
+  async addSummonPrincipal(guildId, type, id) {
+    // Idempotent: re-adding an existing principal is a no-op.
+    const { error } = await db.from("summon_principals").upsert(
+      { guild_id: guildId, principal_type: type, principal_id: id },
+      { onConflict: "guild_id,principal_type,principal_id", ignoreDuplicates: true },
+    );
 
-    failOnError(error, "Failed to update summon role");
+    failOnError(error, "Failed to add summon principal");
+  },
+
+  async removeSummonPrincipal(guildId, type, id) {
+    const { error } = await db
+      .from("summon_principals")
+      .delete()
+      .eq("guild_id", guildId)
+      .eq("principal_type", type)
+      .eq("principal_id", id);
+
+    failOnError(error, "Failed to remove summon principal");
+  },
+
+  async clearSummonPrincipals(guildId) {
+    const { error } = await db.from("summon_principals").delete().eq("guild_id", guildId);
+
+    failOnError(error, "Failed to clear summon allow-list");
+  },
+
+  async getSummonPrincipals(guildId) {
+    return loadSummonPrincipals(guildId);
   },
 
   async setAnonymize(guildId, enabled) {
@@ -89,21 +165,20 @@ export const guildConfigRepo: GuildConfigRepo = {
   async getGuildConfig(guildId) {
     const { data, error } = await db
       .from("guilds")
-      .select("summon_role_id, anonymize, retention_days")
+      .select("anonymize, retention_days")
       .eq("id", guildId)
       .maybeSingle();
 
     failOnError(error, "Failed to read guild config");
 
     return {
-      summonRoleId: data?.summon_role_id ?? null,
       anonymize: data?.anonymize ?? true,
       retentionDays: data?.retention_days ?? 7,
     };
   },
 
   async deleteGuildData(guildId) {
-    // Cascades to channel_configs and user_checkpoints via their FKs.
+    // Cascades to channel_configs, user_checkpoints, and summon_principals via their FKs.
     const { error } = await db.from("guilds").delete().eq("id", guildId);
 
     failOnError(error, "Failed to delete guild data");

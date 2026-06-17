@@ -15,7 +15,6 @@ export type CatchupResult =
       status: "ok";
       summary: StructuredSummary;
       messageCount: number;
-      capped: boolean;
       firstCheck: boolean;
     }
   | { status: "not_allowed" }
@@ -45,7 +44,7 @@ export function createCatchupService(
     async catchUp(input) {
       const settings = await repo.getGuildSettings(input.guildId);
 
-      if (!memberCanSummon(settings.summonRoleId, input.requester)) {
+      if (!memberCanSummon(settings, input.requester)) {
         return { status: "not_allowed" };
       }
 
@@ -62,9 +61,9 @@ export function createCatchupService(
         checkpoint ??
         new Date(requestStartedAt.getTime() - firstCheckLookbackHours * 60 * 60 * 1000);
 
-      let fetched;
+      let messages;
       try {
-        fetched = await fetchMessagesSince(input.channel, since);
+        messages = await fetchMessagesSince(input.channel, since);
       } catch (err) {
         if (isMissingAccessError(err)) {
           return { status: "missing_permissions" };
@@ -72,7 +71,7 @@ export function createCatchupService(
         throw err;
       }
 
-      if (fetched.messages.length === 0) {
+      if (messages.length === 0) {
         await repo.setCheckpoint(
           input.guildId,
           input.channelId,
@@ -82,7 +81,7 @@ export function createCatchupService(
         return { status: "empty", firstCheck };
       }
 
-      const messagesWithContent = fetched.messages.filter((message) => message.content.trim() !== "");
+      const messagesWithContent = messages.filter((message) => message.content.trim() !== "");
 
       if (messagesWithContent.length === 0) {
         await repo.setCheckpoint(
@@ -91,7 +90,7 @@ export function createCatchupService(
           input.userId,
           requestStartedAt,
         );
-        return { status: "missing_content", messageCount: fetched.messages.length };
+        return { status: "missing_content", messageCount: messages.length };
       }
 
       let summary;
@@ -102,7 +101,6 @@ export function createCatchupService(
             windowLabel: firstCheck
               ? `from the last ${firstCheckLookbackHours} hour(s)`
               : `since ${since.toISOString()}`,
-            capped: fetched.capped,
             anonymize: settings.anonymize,
           },
           ai,
@@ -122,7 +120,6 @@ export function createCatchupService(
         status: "ok",
         summary,
         messageCount: messagesWithContent.length,
-        capped: fetched.capped,
         firstCheck,
       };
     },

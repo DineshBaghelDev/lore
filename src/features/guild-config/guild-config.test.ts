@@ -15,15 +15,18 @@ vi.mock("./repo.js", () => ({
     ensureGuild: vi.fn(async () => undefined),
     setChannelEnabled: vi.fn(async () => undefined),
     getEnabledChannels: vi.fn(async () => []),
-    setSummonRole: vi.fn(async () => undefined),
+    addSummonPrincipal: vi.fn(async () => undefined),
+    removeSummonPrincipal: vi.fn(async () => undefined),
+    clearSummonPrincipals: vi.fn(async () => undefined),
+    getSummonPrincipals: vi.fn(async () => ({ roleIds: [], userIds: [] })),
     setAnonymize: vi.fn(async () => undefined),
     setRetentionDays: vi.fn(async () => undefined),
-    getGuildConfig: vi.fn(async () => ({ summonRoleId: null, anonymize: true, retentionDays: 7 })),
+    getGuildConfig: vi.fn(async () => ({ anonymize: true, retentionDays: 7 })),
     deleteGuildData: vi.fn(async () => undefined),
   },
 }));
 
-const defaultConfig = { summonRoleId: null, anonymize: true, retentionDays: 7 };
+const defaultConfig = { anonymize: true, retentionDays: 7 };
 
 describe("guild config service", () => {
   let repo: GuildConfigRepo;
@@ -33,7 +36,10 @@ describe("guild config service", () => {
       ensureGuild: vi.fn(async () => undefined),
       setChannelEnabled: vi.fn(async () => undefined),
       getEnabledChannels: vi.fn(async () => ["10", "20"]),
-      setSummonRole: vi.fn(async () => undefined),
+      addSummonPrincipal: vi.fn(async () => undefined),
+      removeSummonPrincipal: vi.fn(async () => undefined),
+      clearSummonPrincipals: vi.fn(async () => undefined),
+      getSummonPrincipals: vi.fn(async () => ({ roleIds: [], userIds: [] })),
       setAnonymize: vi.fn(async () => undefined),
       setRetentionDays: vi.fn(async () => undefined),
       getGuildConfig: vi.fn(async () => defaultConfig),
@@ -69,17 +75,36 @@ describe("guild config service", () => {
     expect(repo.getEnabledChannels).toHaveBeenCalledWith("guild-1");
   });
 
-  it("delegates privacy and access settings to the repo", async () => {
+  it("adds summon principals after ensuring the guild row exists", async () => {
     const service = createGuildConfigService(repo);
 
-    await service.setSummonRole("guild-1", "role-7");
-    await service.setSummonRole("guild-1", null);
+    await service.addSummonRole("guild-1", "role-7");
+    await service.addSummonUser("guild-1", "user-3");
+
+    expect(repo.ensureGuild).toHaveBeenCalledWith("guild-1");
+    expect(repo.addSummonPrincipal).toHaveBeenNthCalledWith(1, "guild-1", "role", "role-7");
+    expect(repo.addSummonPrincipal).toHaveBeenNthCalledWith(2, "guild-1", "user", "user-3");
+  });
+
+  it("removes and clears summon principals through the repo", async () => {
+    const service = createGuildConfigService(repo);
+
+    await service.removeSummonRole("guild-1", "role-7");
+    await service.removeSummonUser("guild-1", "user-3");
+    await service.clearSummonAccess("guild-1");
+
+    expect(repo.removeSummonPrincipal).toHaveBeenNthCalledWith(1, "guild-1", "role", "role-7");
+    expect(repo.removeSummonPrincipal).toHaveBeenNthCalledWith(2, "guild-1", "user", "user-3");
+    expect(repo.clearSummonPrincipals).toHaveBeenCalledWith("guild-1");
+  });
+
+  it("delegates privacy settings to the repo", async () => {
+    const service = createGuildConfigService(repo);
+
     await service.setAnonymize("guild-1", false);
     await service.setRetentionDays("guild-1", 30);
     await service.deleteGuildData("guild-1");
 
-    expect(repo.setSummonRole).toHaveBeenNthCalledWith(1, "guild-1", "role-7");
-    expect(repo.setSummonRole).toHaveBeenNthCalledWith(2, "guild-1", null);
     expect(repo.setAnonymize).toHaveBeenCalledWith("guild-1", false);
     expect(repo.setRetentionDays).toHaveBeenCalledWith("guild-1", 30);
     expect(repo.deleteGuildData).toHaveBeenCalledWith("guild-1");
@@ -94,7 +119,12 @@ describe("guild config command", () => {
       enableChannel: vi.fn(async () => undefined),
       disableChannel: vi.fn(async () => undefined),
       listEnabledChannels: vi.fn(async () => ["10", "20"]),
-      setSummonRole: vi.fn(async () => undefined),
+      addSummonRole: vi.fn(async () => undefined),
+      removeSummonRole: vi.fn(async () => undefined),
+      addSummonUser: vi.fn(async () => undefined),
+      removeSummonUser: vi.fn(async () => undefined),
+      clearSummonAccess: vi.fn(async () => undefined),
+      getSummonPrincipals: vi.fn(async () => ({ roleIds: [], userIds: [] })),
       setAnonymize: vi.fn(async () => undefined),
       setRetentionDays: vi.fn(async () => undefined),
       getGuildConfig: vi.fn(async () => defaultConfig),
@@ -174,30 +204,104 @@ describe("guild config command", () => {
     });
   });
 
-  it("restricts summaries to a configured role", async () => {
+  it("adds a role to the summon allow-list", async () => {
     const { interaction, reply } = createInteraction({
       group: "access",
-      subcommand: "set-role",
+      subcommand: "add-role",
       role: { id: "role-7" },
     });
 
     await handleGuildConfigCommand(interaction, service);
 
-    expect(service.setSummonRole).toHaveBeenCalledWith("guild-1", "role-7");
+    expect(service.addSummonRole).toHaveBeenCalledWith("guild-1", "role-7");
     expect(reply).toHaveBeenCalledWith({
-      content: "Only members with <@&role-7> (or Manage Server) can request summaries now.",
+      content: "<@&role-7> can request summaries now.",
       flags: MessageFlags.Ephemeral,
     });
   });
 
-  it("clears the summon role so anyone may summon", async () => {
+  it("removes a role from the summon allow-list", async () => {
+    const { interaction, reply } = createInteraction({
+      group: "access",
+      subcommand: "remove-role",
+      role: { id: "role-7" },
+    });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(service.removeSummonRole).toHaveBeenCalledWith("guild-1", "role-7");
+    expect(reply).toHaveBeenCalledWith({
+      content:
+        "<@&role-7> can no longer request summaries (unless allowed another way or via Manage Server).",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it("adds a user to the summon allow-list", async () => {
+    const { interaction, reply } = createInteraction({
+      group: "access",
+      subcommand: "add-user",
+      user: { id: "user-3" },
+    });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(service.addSummonUser).toHaveBeenCalledWith("guild-1", "user-3");
+    expect(reply).toHaveBeenCalledWith({
+      content: "<@user-3> can request summaries now.",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it("removes a user from the summon allow-list", async () => {
+    const { interaction, reply } = createInteraction({
+      group: "access",
+      subcommand: "remove-user",
+      user: { id: "user-3" },
+    });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(service.removeSummonUser).toHaveBeenCalledWith("guild-1", "user-3");
+    expect(reply).toHaveBeenCalledWith({
+      content:
+        "<@user-3> can no longer request summaries (unless allowed via a role or Manage Server).",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it("clears the summon allow-list so anyone may summon", async () => {
     const { interaction, reply } = createInteraction({ group: "access", subcommand: "clear" });
 
     await handleGuildConfigCommand(interaction, service);
 
-    expect(service.setSummonRole).toHaveBeenCalledWith("guild-1", null);
+    expect(service.clearSummonAccess).toHaveBeenCalledWith("guild-1");
     expect(reply).toHaveBeenCalledWith({
-      content: "Anyone can request summaries now.",
+      content: "Allow-list cleared. Anyone can request summaries now.",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it("shows the configured summon allow-list", async () => {
+    service.getSummonPrincipals = vi.fn(async () => ({ roleIds: ["role-7"], userIds: ["user-3"] }));
+    const { interaction, reply } = createInteraction({ group: "access", subcommand: "show" });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(reply).toHaveBeenCalledWith({
+      content:
+        "Summaries are restricted to the following (plus Manage Server):\n• <@&role-7>\n• <@user-3>",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it("reports an open allow-list on show", async () => {
+    const { interaction, reply } = createInteraction({ group: "access", subcommand: "show" });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(reply).toHaveBeenCalledWith({
+      content: "Anyone can request summaries.",
       flags: MessageFlags.Ephemeral,
     });
   });
@@ -283,6 +387,7 @@ type InteractionArgs = {
   currentChannel?: TestChannel | null;
   memberPermissions?: PermissionsBitField;
   role?: { id: string } | null;
+  user?: { id: string } | null;
   boolean?: boolean | null;
   integer?: number | null;
 };
@@ -300,6 +405,7 @@ function createInteraction(args: InteractionArgs) {
       getSubcommand: () => args.subcommand,
       getChannel: () => args.optionChannel ?? null,
       getRole: () => args.role ?? null,
+      getUser: () => args.user ?? null,
       getBoolean: () => args.boolean ?? null,
       getInteger: () => args.integer ?? null,
     },

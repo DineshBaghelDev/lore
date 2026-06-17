@@ -1,13 +1,15 @@
 import { EmbedBuilder } from "discord.js";
 import type { StructuredSummary } from "./summarize.js";
 
-// Discord allows up to 10 embeds per message; each embed caps a field value at
-// 1024, a description at 4096, and the whole embed at 6000 chars. We keep clear
-// safety margins so a single embed never reaches those ceilings even when full.
-const maxEmbeds = 10;
+// Discord caps a single embed's field value at 1024 and its description at 4096,
+// and — the limit that drives pagination — caps the combined character total of
+// ALL embeds in one message at 6000 and the embed count at 10. We keep clear
+// safety margins so a page never reaches those ceilings even when full.
+const maxEmbedsPerPage = 10;
 const maxFieldLength = 1000;
 const maxOverviewLength = 4000;
 const perEmbedBudget = 5500;
+const perPageBudget = 5800;
 const continuedSuffix = " (cont.)";
 const ellipsis = "…";
 
@@ -25,35 +27,44 @@ const categoryFields: { key: CategoryKey; label: string }[] = [
 ];
 
 export type RenderSummaryNotes = {
-  capped: boolean;
   firstCheck?: boolean;
 };
 
+/**
+ * Render a structured summary into one or more message pages. The outer array
+ * is the pages (each sent as a separate Discord message), the inner array the
+ * embeds in that page. Content is never trimmed: overflow opens a fresh embed
+ * and, once a page hits Discord's per-message limits, a fresh page.
+ */
 export function renderSummary(
   summary: StructuredSummary,
   notes: RenderSummaryNotes,
-): EmbedBuilder[] {
+): EmbedBuilder[][] {
+  const embeds = buildEmbeds(summary);
+  const pages = paginate(embeds);
+
+  applyFooters(pages, notes);
+
+  return pages;
+}
+
+function buildEmbeds(summary: StructuredSummary): EmbedBuilder[] {
   const overview = truncate(summary.overview.trim() || emptyOverview, maxOverviewLength);
 
   const firstEmbed = new EmbedBuilder().setTitle("Channel summary").setDescription(overview);
   const embeds: EmbedBuilder[] = [firstEmbed];
 
   // Track the running character total of the current embed so we never cross
-  // Discord's 6000-char ceiling; the first embed starts with title + overview.
+  // Discord's 6000-char single-embed ceiling; the first embed starts with the
+  // title + overview.
   let current = firstEmbed;
   let currentUsed = "Channel summary".length + overview.length;
 
-  const openNewEmbed = (): boolean => {
-    if (embeds.length >= maxEmbeds) {
-      return false;
-    }
+  const openNewEmbed = (): void => {
     current = new EmbedBuilder();
     embeds.push(current);
     currentUsed = 0;
-    return true;
   };
-
-  let trimmed = false;
 
   // Pull each category's bullets into the current embed; when a field fills up,
   // continue the rest of that same category in a relabeled "(cont.)" field — in
@@ -70,10 +81,6 @@ export function renderSummary(
     let continued = false;
 
     while (index < items.length) {
-      if (trimmed) {
-        break;
-      }
-
       const label = continued ? `${field.label}${continuedSuffix}` : field.label;
       const lines: string[] = [];
       let valueLength = 0;
@@ -105,10 +112,7 @@ export function renderSummary(
 
       if (lines.length === 0) {
         // The current embed had no room for even one bullet — open a new one.
-        if (!openNewEmbed()) {
-          trimmed = true;
-          break;
-        }
+        openNewEmbed();
         continue;
       }
 
@@ -121,33 +125,79 @@ export function renderSummary(
       // "(cont.)" field, packing into this same embed while its budget allows and
       // only spilling to a fresh embed (via the no-room path above) once full.
     }
-
-    if (trimmed) {
-      break;
-    }
-  }
-
-  const footerParts: string[] = [];
-
-  if (notes.firstCheck) {
-    footerParts.push(
-      "First check here — summarized the last 24h; future catch-ups start from now.",
-    );
-  }
-
-  if (notes.capped) {
-    footerParts.push("Hit the 500-message cap; older messages may be omitted.");
-  }
-
-  if (trimmed) {
-    footerParts.push("Some items were trimmed to fit.");
-  }
-
-  if (footerParts.length > 0) {
-    firstEmbed.setFooter({ text: footerParts.join(" ") });
   }
 
   return embeds;
+}
+
+// Group the flat embed list into message pages, each within Discord's
+// per-message limits (≤10 embeds and ≤~5800 combined chars). A single embed is
+// already bounded under perEmbedBudget, so it always fits on its own page.
+function paginate(embeds: EmbedBuilder[]): EmbedBuilder[][] {
+  const pages: EmbedBuilder[][] = [];
+  let page: EmbedBuilder[] = [];
+  let pageUsed = 0;
+
+  for (const embed of embeds) {
+    const size = embedLength(embed);
+    const fits = page.length < maxEmbedsPerPage && pageUsed + size <= perPageBudget;
+
+    if (page.length > 0 && !fits) {
+      pages.push(page);
+      page = [];
+      pageUsed = 0;
+    }
+
+    page.push(embed);
+    pageUsed += size;
+  }
+
+  if (page.length > 0) {
+    pages.push(page);
+  }
+
+  return pages;
+}
+
+function embedLength(embed: EmbedBuilder): number {
+  const data = embed.toJSON();
+  let total = (data.title?.length ?? 0) + (data.description?.length ?? 0);
+
+  for (const field of data.fields ?? []) {
+    total += field.name.length + field.value.length;
+  }
+
+  return total;
+}
+
+// The first-check note goes on the very first embed; a "Page X of Y" marker
+// goes on the first embed of every page when the summary spans more than one
+// page.
+function applyFooters(pages: EmbedBuilder[][], notes: RenderSummaryNotes): void {
+  const firstEmbed = pages[0]?.[0];
+
+  if (firstEmbed && notes.firstCheck) {
+    firstEmbed.setFooter({
+      text: "First check here — summarized the last 24h; future catch-ups start from now.",
+    });
+  }
+
+  if (pages.length <= 1) {
+    return;
+  }
+
+  pages.forEach((page, index) => {
+    const lead = page[0];
+
+    if (!lead) {
+      return;
+    }
+
+    const pageNote = `Page ${index + 1} of ${pages.length}`;
+    const existing = lead.toJSON().footer?.text;
+
+    lead.setFooter({ text: existing ? `${existing} • ${pageNote}` : pageNote });
+  });
 }
 
 function truncate(value: string, max: number): string {

@@ -1,5 +1,6 @@
 import { db } from "../../lib/db.js";
 import type { GuildSettings } from "../guild-config/access.js";
+import { loadGuildSettings } from "../guild-config/repo.js";
 
 export interface SummaryRepo {
   isChannelEnabled(guildId: string, channelId: string): Promise<boolean>;
@@ -27,17 +28,6 @@ export const summaryRepo: SummaryRepo = {
   },
 
   async getGuildSettings(guildId) {
-    const { data, error } = await db
-      .from("guilds")
-      .select("summon_role_id, anonymize")
-      .eq("id", guildId)
-      .maybeSingle();
-
-    failOnError(error, "Failed to read guild settings");
-
-    return {
-      summonRoleId: data?.summon_role_id ?? null,
-      anonymize: data?.anonymize ?? true,
-    };
+    return loadGuildSettings(guildId);
   },
 };

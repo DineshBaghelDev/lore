@@ -13,11 +13,19 @@
 
 ## Where features live
 - `src/features/<name>/` holds `command.ts`, `service.ts`, `repo.ts`, and `<name>.test.ts`.
+- Two slash-command bases: `/lore` (user) and `/lore-config` (admin, Manage Server).
+  `src/features/lore/command.ts` composes the `/lore` base — each user feature
+  (summary, catchup, help) exports a `build<X>Subcommand` configurator + its
+  `handle<X>Command`, and `handleLoreCommand` routes by subcommand name. Admin
+  config keeps its own base in `src/features/guild-config/command.ts` so Discord
+  can gate it (subcommands can't nest three levels deep under `/lore`).
 - `src/features/guild-config/access.ts` - shared summon gate (`memberCanSummon`,
-  `getRequester`) + `GuildSettings`, used by the summary and catch-up slices.
+  `getRequester`) + `GuildSettings`, used by the summary and catch-up slices. The
+  summon allow-list (roles + users) lives in the `summon_principals` table;
+  `guild-config/repo.ts` exposes `loadGuildSettings` as the shared reader both slices use.
 - `src/features/privacy/prune.ts` - retention sweep (`pruneStaleCheckpoints`); no
   command of its own, scheduled from `src/index.ts`. Privacy admin commands live in
-  the `/config privacy` group inside `guild-config`.
+  the `/lore-config privacy` group inside `guild-config`.
 
 ## Entry points
 - `src/index.ts` - Railway worker entry: Discord gateway login and interaction dispatch.
