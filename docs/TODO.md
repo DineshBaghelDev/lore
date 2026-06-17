@@ -8,7 +8,6 @@
 
 # Backlog
 - [x] Bot skeleton & deploy (discord.js gateway, slash-command registration, Supabase + Gemini clients, Railway worker, env config)
-- [ ] On-demand `/summary` with time range (today, last N hours)
 - [ ] `/what-did-i-miss` since-last-check using user checkpoints
 - [ ] Structured summary generation via Gemini (updates, topics, decisions, open questions, action items, heated convos)
 - [ ] Private/ephemeral delivery of summaries to the requester
@@ -18,4 +17,5 @@
 # In Progress
 
 # Done
+- [x] On-demand `/summary` with time range (default last 24h, `hours` 1-168)
 - [x] Per-channel enable/disable + guild config (admin commands)

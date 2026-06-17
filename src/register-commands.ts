@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { REST, Routes } from "discord.js";
 import { guildConfigCommand } from "./features/guild-config/command.js";
+import { summaryCommand } from "./features/summary/command.js";
 import { config } from "./lib/config.js";
 
 /**
@@ -11,7 +12,7 @@ import { config } from "./lib/config.js";
  * to that guild instantly (good for dev); without it, they register
  * globally (can take up to ~1h to propagate).
  */
-const commands: unknown[] = [guildConfigCommand.toJSON()];
+const commands: unknown[] = [guildConfigCommand.toJSON(), summaryCommand.toJSON()];
 
 const rest = new REST().setToken(config.DISCORD_TOKEN);
 
