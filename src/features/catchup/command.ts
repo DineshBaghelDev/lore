@@ -130,10 +130,11 @@ async function handleCatchupCommandInner(
   const embeds = renderSummary(result.summary, { capped: result.capped, firstCheck: result.firstCheck });
 
   if (visible) {
-    // Post the summary publicly, then drop the ephemeral "thinking" placeholder
-    // so the only thing left is the public embed.
-    await interaction.followUp({ embeds, ephemeral: false });
-    await interaction.deleteReply();
+    // Post the summary as a normal channel message so it is reliably public and
+    // persistent — an interaction follow-up tied to an ephemeral defer can flash
+    // and vanish — then confirm privately via the ephemeral reply.
+    await channel.send({ embeds });
+    await respond(interaction, { content: "Catch-up posted in the channel. ✅" });
     return;
   }
 

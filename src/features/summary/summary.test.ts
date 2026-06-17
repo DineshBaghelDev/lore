@@ -569,23 +569,23 @@ describe("summary command", () => {
     };
   });
 
-  it("defers ephemerally, then posts the summary publicly when visible is set", async () => {
-    const { interaction, deferReply, editReply, followUp, deleteReply } = createCommandInteraction({
+  it("defers ephemerally, then posts the summary to the channel when visible is set", async () => {
+    const { interaction, deferReply, editReply, followUp, channelSend } = createCommandInteraction({
       visible: true,
     });
 
     await handleSummaryCommand(interaction, service);
 
-    // The loading/error state is private; only the successful summary goes public.
+    // The loading/error state stays private; the successful summary is sent to
+    // the channel as a normal (persistent, public) message — not an interaction
+    // follow-up, which can flash and vanish.
     expect(deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-    const posted = followUp.mock.calls[0]?.[0] as unknown as {
-      embeds?: unknown[];
-      ephemeral?: boolean;
-    };
+    const posted = channelSend.mock.calls[0]?.[0] as unknown as { embeds?: unknown[] };
     expect(posted.embeds).toHaveLength(1);
-    expect(posted.ephemeral).toBe(false);
-    expect(deleteReply).toHaveBeenCalled();
-    expect(editReply).not.toHaveBeenCalled();
+    expect(followUp).not.toHaveBeenCalled();
+    // The user gets a private confirmation rather than the public embed echoed back.
+    const confirm = editReply.mock.calls[0]?.[0] as unknown as { content?: string };
+    expect(confirm.content).toContain("posted");
   });
 
   it("defers ephemerally and keeps the summary private when visible is false", async () => {
@@ -614,7 +614,7 @@ function createCommandInteraction(args: { visible: boolean }) {
   const reply = vi.fn(async (_options?: unknown) => undefined);
   const editReply = vi.fn(async (_options?: unknown) => undefined);
   const followUp = vi.fn(async (_options?: unknown) => undefined);
-  const deleteReply = vi.fn(async () => undefined);
+  const channelSend = vi.fn(async (_options?: unknown) => undefined);
   const deferReply = vi.fn(async function defer(this: { deferred: boolean }) {
     this.deferred = true;
   });
@@ -622,7 +622,7 @@ function createCommandInteraction(args: { visible: boolean }) {
     inGuild: () => true,
     guildId: "guild-1",
     user: { id: "user-9" },
-    channel: { id: "channel-1", type: ChannelType.GuildText },
+    channel: { id: "channel-1", type: ChannelType.GuildText, send: channelSend },
     options: {
       getInteger: () => null,
       getBoolean: () => args.visible,
@@ -632,7 +632,6 @@ function createCommandInteraction(args: { visible: boolean }) {
     reply,
     editReply,
     followUp,
-    deleteReply,
     deferReply,
   };
 
@@ -641,7 +640,7 @@ function createCommandInteraction(args: { visible: boolean }) {
     reply,
     editReply,
     followUp,
-    deleteReply,
+    channelSend,
     deferReply,
   };
 }
