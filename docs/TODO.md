@@ -16,13 +16,6 @@
 - [ ] Privacy controls (configurable retention default 7d, anonymize toggle, delete-server-data)
 
 # In Progress
-- [ ] Per-channel enable/disable + guild config (admin commands)
-  - [ ] DB: `guilds` + `channel_configs` migration (design-schema, approval gate)
-  - [ ] repo.ts: ensureGuild / setChannelEnabled / getEnabledChannels
-  - [ ] service.ts: enable/disable/list + lazy guild creation
-  - [ ] command.ts: `/config channel enable|disable|list` builder + handler (ManageGuild gate, ephemeral)
-  - [ ] Wire-up: dispatch map in index.ts + builder in register-commands.ts
-  - [ ] Tests: guild-config.test.ts (enable/disable/list, idempotency, invalid channel)
-  - [ ] Docs: finalize DB.md + API.md
 
 # Done
+- [x] Per-channel enable/disable + guild config (admin commands)

@@ -1,5 +1,6 @@
 import "dotenv/config";
-import { Events } from "discord.js";
+import { Events, type ChatInputCommandInteraction } from "discord.js";
+import { handleGuildConfigCommand } from "./features/guild-config/command.js";
 import { config } from "./lib/config.js";
 import { createDiscordClient } from "./lib/discord.js";
 
@@ -11,6 +12,11 @@ import { createDiscordClient } from "./lib/discord.js";
  * runnable skeleton that logs in and confirms it's online.
  */
 const client = createDiscordClient();
+type CommandHandler = (interaction: ChatInputCommandInteraction) => Promise<void>;
+
+const commandHandlers = new Map<string, CommandHandler>([
+  ["config", handleGuildConfigCommand],
+]);
 
 client.once(Events.ClientReady, (c) => {
   console.log(`Logged in as ${c.user.tag}`);
@@ -19,13 +25,15 @@ client.once(Events.ClientReady, (c) => {
 client.on(Events.InteractionCreate, async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
 
-  // Slice handlers will be dispatched here by command name.
-  // Catch-all so an unrouted command never crashes the worker.
+  const handler = commandHandlers.get(interaction.commandName);
+
   try {
-    await interaction.reply({
-      content: "This command isn't wired up yet.",
-      ephemeral: true,
-    });
+    if (handler) {
+      await handler(interaction);
+      return;
+    }
+
+    await interaction.reply({ content: "This command isn't wired up yet.", ephemeral: true });
   } catch (err) {
     console.error("Failed to handle interaction:", err);
   }
