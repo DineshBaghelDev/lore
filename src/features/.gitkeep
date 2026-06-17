@@ -1,0 +1,2 @@
+# Feature slices live here, one folder per feature:
+# src/features/<name>/{command.ts, service.ts, repo.ts, <name>.test.ts}
