@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { createServer } from "http";
 import { Events, MessageFlags, type ChatInputCommandInteraction } from "discord.js";
 import { handleGuildConfigCommand } from "./features/guild-config/command.js";
 import { handleLoreCommand } from "./features/lore/command.js";
@@ -61,3 +62,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
 });
 
 void client.login(config.DISCORD_TOKEN);
+
+const port = process.env["PORT"] ?? 3000;
+createServer((_, res) => { res.writeHead(200); res.end("OK"); }).listen(port);
