@@ -4,6 +4,7 @@ import {
   type ChatInputCommandInteraction,
   type InteractionReplyOptions,
 } from "discord.js";
+import { renderSummary } from "./render.js";
 import { summaryService, type SummaryService } from "./service.js";
 
 const defaultHours = 24;
@@ -107,12 +108,8 @@ async function handleSummaryCommandInner(
     return;
   }
 
-  const capNote = result.capped
-    ? "\n\nNote: I hit the 500-message cap, so older messages in the requested range may be omitted."
-    : "";
-
   await replyEphemeral(interaction, {
-    content: `${result.text}${capNote}`,
+    embeds: [renderSummary(result.summary, { capped: result.capped })],
   });
 }
 
@@ -121,7 +118,7 @@ async function replyEphemeral(
   options: InteractionReplyOptions,
 ): Promise<void> {
   if (interaction.deferred || interaction.replied) {
-    await interaction.editReply({ content: options.content });
+    await interaction.editReply({ content: options.content, embeds: options.embeds });
     return;
   }
 

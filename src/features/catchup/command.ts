@@ -4,6 +4,7 @@ import {
   type ChatInputCommandInteraction,
   type InteractionReplyOptions,
 } from "discord.js";
+import { renderSummary } from "../summary/render.js";
 import { catchupService, type CatchupService } from "./service.js";
 
 const allowedChannelTypes = new Set<ChannelType>([
@@ -88,15 +89,8 @@ async function handleCatchupCommandInner(
     return;
   }
 
-  const firstCheckNote = result.firstCheck
-    ? "First check here: I summarized the last 24h. Future catch-ups will start from this request.\n\n"
-    : "";
-  const capNote = result.capped
-    ? "\n\nNote: I hit the 500-message cap, so older messages in the requested range may be omitted."
-    : "";
-
   await replyEphemeral(interaction, {
-    content: `${firstCheckNote}${result.text}${capNote}`,
+    embeds: [renderSummary(result.summary, { capped: result.capped, firstCheck: result.firstCheck })],
   });
 }
 
@@ -105,7 +99,7 @@ async function replyEphemeral(
   options: InteractionReplyOptions,
 ): Promise<void> {
   if (interaction.deferred || interaction.replied) {
-    await interaction.editReply({ content: options.content });
+    await interaction.editReply({ content: options.content, embeds: options.embeds });
     return;
   }
 

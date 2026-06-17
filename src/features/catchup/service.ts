@@ -1,11 +1,21 @@
 import { fetchMessagesSince, type MessageFetchChannel } from "../summary/fetch.js";
-import { summarize as summarizeMessages, type SummaryAiClient } from "../summary/summarize.js";
+import {
+  summarize as summarizeMessages,
+  type StructuredSummary,
+  type SummaryAiClient,
+} from "../summary/summarize.js";
 import { catchupRepo, type CatchupRepo } from "./repo.js";
 
 const firstCheckLookbackHours = 24;
 
 export type CatchupResult =
-  | { status: "ok"; text: string; messageCount: number; capped: boolean; firstCheck: boolean }
+  | {
+      status: "ok";
+      summary: StructuredSummary;
+      messageCount: number;
+      capped: boolean;
+      firstCheck: boolean;
+    }
   | { status: "not_enabled" }
   | { status: "empty"; firstCheck: boolean }
   | { status: "missing_content"; messageCount: number };
@@ -63,7 +73,7 @@ export function createCatchupService(
         return { status: "missing_content", messageCount: fetched.messages.length };
       }
 
-      const text = await summarizeMessages(
+      const summary = await summarizeMessages(
         messagesWithContent,
         {
           windowLabel: firstCheck
@@ -78,7 +88,7 @@ export function createCatchupService(
 
       return {
         status: "ok",
-        text,
+        summary,
         messageCount: messagesWithContent.length,
         capped: fetched.capped,
         firstCheck,

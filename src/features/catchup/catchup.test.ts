@@ -4,12 +4,24 @@ import { handleCatchupCommand } from "./command.js";
 import type { CatchupRepo } from "./repo.js";
 import { createCatchupService, type CatchupService } from "./service.js";
 import type { FetchableMessage, MessageFetchChannel } from "../summary/fetch.js";
-import type { SummaryAiClient } from "../summary/summarize.js";
+import type { StructuredSummary, SummaryAiClient } from "../summary/summarize.js";
+
+const catchupSummary: StructuredSummary = {
+  overview: "Catch-up summary.",
+  updates: ["Launch shipped"],
+  topics: [],
+  decisions: [],
+  openQuestions: [],
+  actionItems: [],
+  heatedConversations: [],
+};
+
+const catchupSummaryJson = JSON.stringify(catchupSummary);
 
 vi.mock("../../lib/gemini.js", () => ({
   gemini: {
     models: {
-      generateContent: vi.fn(async () => ({ text: "mock summary" })),
+      generateContent: vi.fn(async () => ({ text: "{}" })),
     },
   },
 }));
@@ -37,7 +49,7 @@ describe("catch-up service", () => {
     };
     ai = {
       models: {
-        generateContent: vi.fn(async () => ({ text: "Catch-up summary." })),
+        generateContent: vi.fn(async () => ({ text: catchupSummaryJson })),
       },
     };
   });
@@ -62,7 +74,7 @@ describe("catch-up service", () => {
       }),
     ).resolves.toEqual({
       status: "ok",
-      text: "Catch-up summary.",
+      summary: catchupSummary,
       messageCount: 1,
       capped: false,
       firstCheck: true,
@@ -76,14 +88,17 @@ describe("catch-up service", () => {
       "user-9",
       new Date("2026-06-17T12:00:00.000Z"),
     );
-    expect(ai.models.generateContent).toHaveBeenCalledWith({
-      model: "gemini-2.5-flash",
-      contents: expect.stringContaining("from the last 24 hour(s)"),
-    });
-    expect(ai.models.generateContent).toHaveBeenCalledWith({
-      model: "gemini-2.5-flash",
-      contents: expect.not.stringContaining("Too old"),
-    });
+    expect(ai.models.generateContent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "gemini-2.5-flash",
+        contents: expect.stringContaining("from the last 24 hour(s)"),
+      }),
+    );
+    expect(ai.models.generateContent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contents: expect.not.stringContaining("Too old"),
+      }),
+    );
   });
 
   it("uses an existing checkpoint as the fetch boundary", async () => {
@@ -107,14 +122,17 @@ describe("catch-up service", () => {
       firstCheck: false,
     });
 
-    expect(ai.models.generateContent).toHaveBeenCalledWith({
-      model: "gemini-2.5-flash",
-      contents: expect.stringContaining("since 2026-06-17T10:00:00.000Z"),
-    });
-    expect(ai.models.generateContent).toHaveBeenCalledWith({
-      model: "gemini-2.5-flash",
-      contents: expect.not.stringContaining("Before checkpoint"),
-    });
+    expect(ai.models.generateContent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "gemini-2.5-flash",
+        contents: expect.stringContaining("since 2026-06-17T10:00:00.000Z"),
+      }),
+    );
+    expect(ai.models.generateContent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contents: expect.not.stringContaining("Before checkpoint"),
+      }),
+    );
   });
 
   it("returns not_enabled without fetching or touching checkpoints", async () => {
@@ -192,7 +210,7 @@ describe("catch-up command", () => {
     service = {
       catchUp: vi.fn(async () => ({
         status: "ok" as const,
-        text: "Here is what mattered.",
+        summary: catchupSummary,
         messageCount: 2,
         capped: false,
         firstCheck: true,
@@ -200,7 +218,7 @@ describe("catch-up command", () => {
     };
   });
 
-  it("defers ephemerally and replies with the first-check note", async () => {
+  it("defers ephemerally and replies with a summary embed carrying the first-check note", async () => {
     const { interaction, deferReply, editReply } = createInteraction();
 
     await handleCatchupCommand(interaction, service);
@@ -212,10 +230,13 @@ describe("catch-up command", () => {
       userId: "user-9",
       channel: interaction.channel,
     });
-    expect(editReply).toHaveBeenCalledWith({
-      content:
-        "First check here: I summarized the last 24h. Future catch-ups will start from this request.\n\nHere is what mattered.",
-    });
+
+    const reply = editReply.mock.calls[0]?.[0] as unknown as {
+      embeds?: { toJSON(): { description?: string; footer?: { text: string } } }[];
+    };
+    const embed = reply.embeds?.[0]?.toJSON();
+    expect(embed?.description).toBe("Catch-up summary.");
+    expect(embed?.footer?.text).toContain("First check here");
   });
 
   it("rejects unsupported channels before calling the service", async () => {
@@ -239,8 +260,8 @@ type TestChannel = {
 };
 
 function createInteraction(args: { channel?: TestChannel } = {}) {
-  const reply = vi.fn(async () => undefined);
-  const editReply = vi.fn(async () => undefined);
+  const reply = vi.fn(async (_options?: unknown) => undefined);
+  const editReply = vi.fn(async (_options?: unknown) => undefined);
   const deferReply = vi.fn(async function defer(this: { deferred: boolean }) {
     this.deferred = true;
   });

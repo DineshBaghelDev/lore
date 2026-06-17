@@ -1,10 +1,14 @@
 import { gemini } from "../../lib/gemini.js";
 import { fetchMessagesSince, type MessageFetchChannel } from "./fetch.js";
 import { summaryRepo, type SummaryRepo } from "./repo.js";
-import { summarize as summarizeMessages, type SummaryAiClient } from "./summarize.js";
+import {
+  summarize as summarizeMessages,
+  type StructuredSummary,
+  type SummaryAiClient,
+} from "./summarize.js";
 
 export type SummaryResult =
-  | { status: "ok"; text: string; messageCount: number; capped: boolean }
+  | { status: "ok"; summary: StructuredSummary; messageCount: number; capped: boolean }
   | { status: "not_enabled" }
   | { status: "empty" }
   | { status: "missing_content"; messageCount: number };
@@ -45,7 +49,7 @@ export function createSummaryService(
         return { status: "missing_content", messageCount: fetched.messages.length };
       }
 
-      const text = await summarizeMessages(
+      const summary = await summarizeMessages(
         messagesWithContent,
         {
           windowLabel: `from the last ${input.hours} hour(s)`,
@@ -56,7 +60,7 @@ export function createSummaryService(
 
       return {
         status: "ok",
-        text,
+        summary,
         messageCount: messagesWithContent.length,
         capped: fetched.capped,
       };

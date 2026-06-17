@@ -1,14 +1,27 @@
 import { Collection, type Snowflake } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchMessagesSince, type FetchableMessage, type MessageFetchChannel } from "./fetch.js";
+import { renderSummary } from "./render.js";
 import type { SummaryRepo } from "./repo.js";
 import { createSummaryService } from "./service.js";
-import type { SummaryAiClient } from "./summarize.js";
+import { summarize, type StructuredSummary, type SummaryAiClient } from "./summarize.js";
+
+const sampleSummary: StructuredSummary = {
+  overview: "Here is what mattered.",
+  updates: ["Launch is on track"],
+  topics: ["Release planning"],
+  decisions: [],
+  openQuestions: [],
+  actionItems: [],
+  heatedConversations: [],
+};
+
+const sampleSummaryJson = JSON.stringify(sampleSummary);
 
 vi.mock("../../lib/gemini.js", () => ({
   gemini: {
     models: {
-      generateContent: vi.fn(async () => ({ text: "mock summary" })),
+      generateContent: vi.fn(async () => ({ text: "{}" })),
     },
   },
 }));
@@ -32,7 +45,7 @@ describe("summary service", () => {
     };
     ai = {
       models: {
-        generateContent: vi.fn(async () => ({ text: "Here is what mattered." })),
+        generateContent: vi.fn(async () => ({ text: sampleSummaryJson })),
       },
     };
   });
@@ -53,20 +66,24 @@ describe("summary service", () => {
       service.summarize({ guildId: "guild-1", channelId: "channel-1", channel, hours: 2 }),
     ).resolves.toEqual({
       status: "ok",
-      text: "Here is what mattered.",
+      summary: sampleSummary,
       messageCount: 2,
       capped: false,
     });
 
     expect(repo.isChannelEnabled).toHaveBeenCalledWith("guild-1", "channel-1");
-    expect(ai.models.generateContent).toHaveBeenCalledWith({
-      model: "gemini-2.5-flash",
-      contents: expect.stringContaining("Recent decision"),
-    });
-    expect(ai.models.generateContent).toHaveBeenCalledWith({
-      model: "gemini-2.5-flash",
-      contents: expect.not.stringContaining("Too old"),
-    });
+    expect(ai.models.generateContent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "gemini-2.5-flash",
+        contents: expect.stringContaining("Recent decision"),
+        config: expect.objectContaining({ responseMimeType: "application/json" }),
+      }),
+    );
+    expect(ai.models.generateContent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contents: expect.not.stringContaining("Too old"),
+      }),
+    );
   });
 
   it("returns not_enabled without fetching or calling Gemini", async () => {
@@ -127,6 +144,131 @@ describe("fetchMessagesSince", () => {
     expect(result.messages).toHaveLength(500);
     expect(result.capped).toBe(true);
     expect(channel.messages.fetch).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe("summarize", () => {
+  const inputMessage = {
+    id: "1",
+    authorId: "user-1",
+    content: "Shipping Friday",
+    createdTimestamp: new Date("2026-06-17T11:00:00.000Z").getTime(),
+  };
+
+  function aiReturning(text: string): SummaryAiClient {
+    return { models: { generateContent: vi.fn(async () => ({ text })) } };
+  }
+
+  it("parses structured JSON and trims string items", async () => {
+    const ai = aiReturning(
+      JSON.stringify({
+        overview: "  Quick recap  ",
+        updates: ["  Shipped v2  ", "", 42],
+        topics: ["Roadmap"],
+        decisions: [],
+        openQuestions: ["When do we cut over?"],
+        actionItems: [],
+        heatedConversations: [],
+      }),
+    );
+
+    await expect(
+      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
+    ).resolves.toEqual({
+      overview: "Quick recap",
+      updates: ["Shipped v2"],
+      topics: ["Roadmap"],
+      decisions: [],
+      openQuestions: ["When do we cut over?"],
+      actionItems: [],
+      heatedConversations: [],
+    });
+  });
+
+  it("coerces missing or non-array fields to safe defaults", async () => {
+    const ai = aiReturning(JSON.stringify({ overview: "Only an overview" }));
+
+    await expect(
+      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
+    ).resolves.toEqual({
+      overview: "Only an overview",
+      updates: [],
+      topics: [],
+      decisions: [],
+      openQuestions: [],
+      actionItems: [],
+      heatedConversations: [],
+    });
+  });
+
+  it("throws on an empty response", async () => {
+    const ai = aiReturning("   ");
+
+    await expect(
+      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
+    ).rejects.toThrow(/empty summary/);
+  });
+
+  it("throws on malformed JSON", async () => {
+    const ai = aiReturning("not json");
+
+    await expect(
+      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
+    ).rejects.toThrow(/not valid JSON/);
+  });
+});
+
+describe("renderSummary", () => {
+  it("omits empty categories and renders populated ones as bullets", () => {
+    const embed = renderSummary(sampleSummary, { capped: false });
+    const data = embed.toJSON();
+
+    expect(data.description).toBe("Here is what mattered.");
+    expect(data.fields?.map((field) => field.name)).toEqual(["Updates", "Topics"]);
+    expect(data.fields?.[0]?.value).toBe("• Launch is on track");
+    expect(data.footer).toBeUndefined();
+  });
+
+  it("falls back to a placeholder overview when nothing is substantive", () => {
+    const embed = renderSummary(
+      {
+        overview: "",
+        updates: [],
+        topics: [],
+        decisions: [],
+        openQuestions: [],
+        actionItems: [],
+        heatedConversations: [],
+      },
+      { capped: false },
+    );
+
+    expect(embed.toJSON().description).toBe("Not much substantive activity to report.");
+    expect(embed.toJSON().fields ?? []).toHaveLength(0);
+  });
+
+  it("notes cap, first-check, and trimming in the footer", () => {
+    const manyUpdates = Array.from({ length: 12 }, (_, index) => `update ${index}`);
+    const embed = renderSummary(
+      { ...sampleSummary, updates: manyUpdates },
+      { capped: true, firstCheck: true },
+    );
+    const data = embed.toJSON();
+
+    expect(data.footer?.text).toContain("First check here");
+    expect(data.footer?.text).toContain("500-message cap");
+    expect(data.footer?.text).toContain("trimmed");
+    expect(data.fields?.[0]?.value.split("\n")).toHaveLength(8);
+  });
+
+  it("truncates an overlong field below the Discord limit", () => {
+    const longItems = Array.from({ length: 8 }, () => "x".repeat(200));
+    const embed = renderSummary({ ...sampleSummary, topics: longItems }, { capped: false });
+    const topics = embed.toJSON().fields?.find((field) => field.name === "Topics");
+
+    expect(topics?.value.length).toBeLessThanOrEqual(700);
+    expect(topics?.value.endsWith("…")).toBe(true);
+    expect(embed.toJSON().footer?.text).toContain("trimmed");
   });
 });
 
