@@ -54,10 +54,11 @@
    | not-enabled hint (channel not in allow-list)
    | not-allowed hint (caller lacks the configured summon role)
    | missing-permissions hint (bot can't read channel history) | ephemeral error
-  - Loading state and all errors are ephemeral. A successful summary is posted
-    publicly in-channel by default (the ephemeral placeholder is deleted, leaving
-    only the public embed); with `visible: False` the embed is ephemeral and only
-    the caller sees it.
+  - `visible` controls the whole deferred response: with `visible: True`
+    (default) the reply is deferred and delivered publicly in-channel (loading
+    state, summary, and any post-defer notice); with `visible: False` it is
+    ephemeral and only the caller sees it. Pre-defer usage errors (not in a
+    guild, unsupported channel) are always ephemeral.
   - Fetches message content live (newest-first, stop at boundary or 500-msg cap);
     bot/webhook messages are excluded. Content is transient, never persisted.
 
@@ -98,28 +99,37 @@
   - `summarize({ guildId, channelId, channel, hours, requester }): Promise<SummaryResult>`
     where `SummaryResult` = `{ status: "ok"; summary: StructuredSummary; messageCount; capped }`
     | `{ status: "not_allowed" }` | `{ status: "not_enabled" }` | `{ status: "empty" }`
-    | `{ status: "missing_content"; messageCount }` | `{ status: "missing_permissions" }`.
-    Reads guild settings first (access gate + anonymize); real errors throw (caught in command).
+    | `{ status: "missing_content"; messageCount }` | `{ status: "missing_permissions" }`
+    | `{ status: "ai_unavailable" }`.
+    Reads guild settings first (access gate + anonymize); `ai_unavailable` is returned
+    when every Gemini model fails (`SummaryAiUnavailableError`); other real errors throw
+    (caught in command).
   - Prompt/Gemini call shared via `summary/summarize.ts` ->
     `summarize(messages, { windowLabel, capped }): Promise<StructuredSummary>`.
     Uses Gemini JSON mode (`responseMimeType: "application/json"` + `responseSchema`);
-    parses/validates the response, throws on empty/malformed.
+    parses/validates the response. Tries models in order (`gemini-2.5-flash` ->
+    `gemini-2.5-flash-lite`), falling through on a thrown error or empty/malformed
+    response; throws `SummaryAiUnavailableError` when all models fail.
   - `summarize(messages, { windowLabel, capped, anonymize? })` - `anonymize` defaults
     true ("User N"); false uses each message's `authorName` (server display name).
   - `StructuredSummary` = `{ overview: string; updates: string[]; topics: string[];
     decisions: string[]; openQuestions: string[]; actionItems: string[];
     heatedConversations: string[] }`. Authors anonymized as "User N" unless the
     guild's anonymize toggle is off.
-  - `summary/render.ts` -> `renderSummary(summary, { capped, firstCheck? }): EmbedBuilder`.
-    Omits empty categories, caps items per category, truncates to Discord field/embed
-    limits, and footers a note when output was trimmed or the 500-msg cap was hit.
+  - `summary/render.ts` -> `renderSummary(summary, { capped, firstCheck? }): EmbedBuilder[]`.
+    Omits empty categories and spills overflow into additional embeds (continuing a
+    category as "<Label> (cont.)") instead of dropping content, up to Discord's 10-embed
+    max; only that hard limit triggers trimming. Footers a note on the first embed when
+    output was trimmed or the 500-msg cap was hit.
 
 `catchup/service.ts`
   - `catchUp({ guildId, channelId, userId, channel, requester }): Promise<CatchupResult>`
     where `CatchupResult` = `{ status: "ok"; summary: StructuredSummary; messageCount; capped; firstCheck }`
     | `{ status: "not_allowed" }` | `{ status: "not_enabled" }` | `{ status: "empty"; firstCheck }`
-    | `{ status: "missing_content"; messageCount }` | `{ status: "missing_permissions" }`.
-    Real errors throw (caught in command). Reuses `summary/summarize.ts` and `summary/render.ts`.
+    | `{ status: "missing_content"; messageCount }` | `{ status: "missing_permissions" }`
+    | `{ status: "ai_unavailable" }`. On `ai_unavailable` the checkpoint is NOT advanced,
+    so the user can retry the same window. Real errors throw (caught in command).
+    Reuses `summary/summarize.ts` and `summary/render.ts`.
   - `catchup/repo.ts`: `getCheckpoint(guildId, channelId, userId): Promise<Date|null>`,
     `setCheckpoint(guildId, channelId, userId, at: Date): Promise<void>`,
     `isChannelEnabled(guildId, channelId): Promise<boolean>`,

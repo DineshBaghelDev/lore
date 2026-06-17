@@ -1,5 +1,6 @@
 import {
   ChannelType,
+  MessageFlags,
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
   type InteractionReplyOptions,
@@ -34,7 +35,7 @@ export async function handleCatchupCommand(
     await handleCatchupCommandInner(interaction, service);
   } catch (err) {
     console.error("Failed to handle catch-up command:", err);
-    await replyEphemeral(interaction, {
+    await respond(interaction, {
       content: "I couldn't catch you up right now. Check the bot logs and try again.",
     });
   }
@@ -45,7 +46,7 @@ async function handleCatchupCommandInner(
   service: CatchupService,
 ): Promise<void> {
   if (!interaction.inGuild() || !interaction.guildId) {
-    await replyEphemeral(interaction, {
+    await respond(interaction, {
       content: "Use this command inside a server.",
     });
     return;
@@ -54,7 +55,7 @@ async function handleCatchupCommandInner(
   const channel = interaction.channel;
 
   if (!channel || typeof channel.type !== "number" || !allowedChannelTypes.has(channel.type)) {
-    await replyEphemeral(interaction, {
+    await respond(interaction, {
       content: "Use this command in a text channel or thread I can summarize.",
     });
     return;
@@ -62,10 +63,11 @@ async function handleCatchupCommandInner(
 
   const visible = interaction.options.getBoolean("visible", false) ?? true;
 
-  // Always defer ephemerally so the loading state and any error stay private;
-  // a successful summary is posted publicly afterwards when `visible` is set.
+  // Always defer ephemerally so the loading state and any error, permission, or
+  // status notice stays private; a successful summary is reposted publicly below
+  // when `visible` is set.
   if (!interaction.deferred && !interaction.replied) {
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   }
 
   const result = await service.catchUp({
@@ -77,7 +79,7 @@ async function handleCatchupCommandInner(
   });
 
   if (result.status === "not_allowed") {
-    await replyEphemeral(interaction, {
+    await respond(interaction, {
       content:
         "You don't have permission to request summaries in this server. Ask a server manager for access.",
     });
@@ -85,14 +87,14 @@ async function handleCatchupCommandInner(
   }
 
   if (result.status === "not_enabled") {
-    await replyEphemeral(interaction, {
+    await respond(interaction, {
       content: "This channel isn't enabled for summaries yet. Ask a server manager to run `/config channel enable` here.",
     });
     return;
   }
 
   if (result.status === "missing_permissions") {
-    await replyEphemeral(interaction, {
+    await respond(interaction, {
       content:
         "I can't read this channel's history. Ask a server manager to grant me View Channel and Read Message History here.",
     });
@@ -100,7 +102,7 @@ async function handleCatchupCommandInner(
   }
 
   if (result.status === "empty") {
-    await replyEphemeral(interaction, {
+    await respond(interaction, {
       content: result.firstCheck
         ? "First check here: I looked back 24h, and there was nothing new to summarize."
         : "You're all caught up - nothing new since your last check.",
@@ -109,7 +111,7 @@ async function handleCatchupCommandInner(
   }
 
   if (result.status === "missing_content") {
-    await replyEphemeral(interaction, {
+    await respond(interaction, {
       content:
         `I found ${result.messageCount} message(s) since your last check, but none had readable text to summarize. ` +
         "If you expected text here, make sure the bot has the privileged Message Content intent enabled in the Discord Developer Portal.",
@@ -117,20 +119,31 @@ async function handleCatchupCommandInner(
     return;
   }
 
-  const embed = renderSummary(result.summary, { capped: result.capped, firstCheck: result.firstCheck });
+  if (result.status === "ai_unavailable") {
+    await respond(interaction, {
+      content:
+        "The summarizer is rate-limited or unavailable right now. Give it a minute and try again.",
+    });
+    return;
+  }
+
+  const embeds = renderSummary(result.summary, { capped: result.capped, firstCheck: result.firstCheck });
 
   if (visible) {
     // Post the summary publicly, then drop the ephemeral "thinking" placeholder
-    // so the only thing left is the public embed (no private "only you" confirm).
-    await interaction.followUp({ embeds: [embed], ephemeral: false });
+    // so the only thing left is the public embed.
+    await interaction.followUp({ embeds, ephemeral: false });
     await interaction.deleteReply();
     return;
   }
 
-  await replyEphemeral(interaction, { embeds: [embed] });
+  await respond(interaction, { embeds });
 }
 
-async function replyEphemeral(
+// Once the interaction is deferred (always ephemerally), edit that ephemeral
+// reply; before the defer, reply ephemerally so pre-defer usage errors stay
+// private.
+async function respond(
   interaction: ChatInputCommandInteraction,
   options: InteractionReplyOptions,
 ): Promise<void> {
@@ -139,5 +152,5 @@ async function replyEphemeral(
     return;
   }
 
-  await interaction.reply({ ...options, ephemeral: true });
+  await interaction.reply({ ...options, flags: MessageFlags.Ephemeral });
 }

@@ -1,5 +1,6 @@
 import {
   EmbedBuilder,
+  MessageFlags,
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
 } from "discord.js";
@@ -45,13 +46,13 @@ export async function handleHelpCommand(
         },
       );
 
-    await interaction.reply({ embeds: [embed], ephemeral: true });
+    await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
   } catch (err) {
     console.error("Failed to handle help command:", err);
     if (!interaction.replied && !interaction.deferred) {
       await interaction.reply({
         content: "I couldn't show help right now. Try again.",
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
     }
   }

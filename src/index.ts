@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { Events, type ChatInputCommandInteraction } from "discord.js";
+import { Events, MessageFlags, type ChatInputCommandInteraction } from "discord.js";
 import { handleCatchupCommand } from "./features/catchup/command.js";
 import { handleGuildConfigCommand } from "./features/guild-config/command.js";
 import { handleHelpCommand } from "./features/help/command.js";
@@ -55,7 +55,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
-    await interaction.reply({ content: "This command isn't wired up yet.", ephemeral: true });
+    await interaction.reply({
+      content: "This command isn't wired up yet.",
+      flags: MessageFlags.Ephemeral,
+    });
   } catch (err) {
     console.error("Failed to handle interaction:", err);
   }

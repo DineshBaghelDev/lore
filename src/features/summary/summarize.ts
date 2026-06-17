@@ -2,7 +2,19 @@ import { Type } from "@google/genai";
 import { gemini } from "../../lib/gemini.js";
 import type { FetchedSummaryMessage } from "./fetch.js";
 
-const defaultModel = "gemini-2.5-flash";
+const fallbackModels = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+
+/**
+ * Thrown when every model in the fallback chain fails (threw or returned no
+ * usable text). Callers can branch on this to show a friendly "AI unavailable"
+ * message rather than the generic failure text.
+ */
+export class SummaryAiUnavailableError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "SummaryAiUnavailableError";
+  }
+}
 
 /**
  * Typed structured summary. Each category is a list of short bullet strings;
@@ -74,18 +86,34 @@ export async function summarize(
   ai: SummaryAiClient = gemini,
 ): Promise<StructuredSummary> {
   const prompt = buildPrompt(messages, options);
-  const response = await ai.models.generateContent({
-    model: defaultModel,
-    contents: prompt,
-    config: { responseMimeType: "application/json", responseSchema },
-  });
-  const text = response.text?.trim();
+  let lastError: unknown = new Error("Gemini returned an empty summary");
 
-  if (!text) {
-    throw new Error("Gemini returned an empty summary");
+  for (const model of fallbackModels) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: { responseMimeType: "application/json", responseSchema },
+      });
+      const text = response.text?.trim();
+
+      if (!text) {
+        lastError = new Error("Gemini returned an empty summary");
+        console.warn(`Gemini model ${model} returned an empty summary; trying next model`);
+        continue;
+      }
+
+      return parseStructuredSummary(text);
+    } catch (err) {
+      lastError = err;
+      console.warn(`Gemini model ${model} failed; trying next model`, err);
+    }
   }
 
-  return parseStructuredSummary(text);
+  throw new SummaryAiUnavailableError(
+    "All Gemini models failed to produce a summary",
+    { cause: lastError },
+  );
 }
 
 function parseStructuredSummary(raw: string): StructuredSummary {

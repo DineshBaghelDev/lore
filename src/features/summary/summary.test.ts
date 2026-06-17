@@ -2,6 +2,7 @@ import {
   ChannelType,
   Collection,
   DiscordAPIError,
+  MessageFlags,
   RESTJSONErrorCodes,
   type ChatInputCommandInteraction,
   type Snowflake,
@@ -12,7 +13,12 @@ import { fetchMessagesSince, type FetchableMessage, type MessageFetchChannel } f
 import { renderSummary } from "./render.js";
 import type { SummaryRepo } from "./repo.js";
 import { createSummaryService, type SummaryService } from "./service.js";
-import { summarize, type StructuredSummary, type SummaryAiClient } from "./summarize.js";
+import {
+  summarize,
+  SummaryAiUnavailableError,
+  type StructuredSummary,
+  type SummaryAiClient,
+} from "./summarize.js";
 
 const sampleSummary: StructuredSummary = {
   overview: "Here is what mattered.",
@@ -198,6 +204,26 @@ describe("summary service", () => {
     ).resolves.toMatchObject({ status: "ok" });
   });
 
+  it("returns ai_unavailable when every model fails to summarize", async () => {
+    ai = { models: { generateContent: vi.fn().mockRejectedValue(new Error("rate limited")) } };
+    const channel = createChannel([
+      message("1", "Recent decision", "2026-06-17T11:30:00.000Z", "user-1"),
+    ]);
+    const service = createSummaryService(repo, ai);
+
+    await expect(
+      service.summarize({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        channel,
+        hours: 24,
+        requester: anyoneRequester,
+      }),
+    ).resolves.toEqual({ status: "ai_unavailable" });
+
+    expect(ai.models.generateContent).toHaveBeenCalledTimes(2);
+  });
+
   it("returns missing_permissions when Discord denies the history fetch", async () => {
     const denied = new DiscordAPIError(
       { code: RESTJSONErrorCodes.MissingAccess, message: "Missing Access" },
@@ -305,20 +331,59 @@ describe("summarize", () => {
     });
   });
 
-  it("throws on an empty response", async () => {
+  it("falls back to the next model when the first one throws", async () => {
+    const generateContent = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("primary model exploded"))
+      .mockResolvedValueOnce({ text: sampleSummaryJson });
+    const ai: SummaryAiClient = { models: { generateContent } };
+
+    await expect(
+      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
+    ).resolves.toEqual(sampleSummary);
+
+    expect(generateContent).toHaveBeenCalledTimes(2);
+    expect(generateContent).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ model: "gemini-2.5-flash" }),
+    );
+    expect(generateContent).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ model: "gemini-2.5-flash-lite" }),
+    );
+  });
+
+  it("falls back to the next model when the first returns empty text", async () => {
+    const generateContent = vi
+      .fn()
+      .mockResolvedValueOnce({ text: "   " })
+      .mockResolvedValueOnce({ text: sampleSummaryJson });
+    const ai: SummaryAiClient = { models: { generateContent } };
+
+    await expect(
+      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
+    ).resolves.toEqual(sampleSummary);
+
+    expect(generateContent).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws SummaryAiUnavailableError when every model fails", async () => {
+    const generateContent = vi.fn().mockRejectedValue(new Error("rate limited"));
+    const ai: SummaryAiClient = { models: { generateContent } };
+
+    await expect(
+      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
+    ).rejects.toBeInstanceOf(SummaryAiUnavailableError);
+
+    expect(generateContent).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws SummaryAiUnavailableError when every model returns empty text", async () => {
     const ai = aiReturning("   ");
 
     await expect(
       summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
-    ).rejects.toThrow(/empty summary/);
-  });
-
-  it("throws on malformed JSON", async () => {
-    const ai = aiReturning("not json");
-
-    await expect(
-      summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
-    ).rejects.toThrow(/not valid JSON/);
+    ).rejects.toBeInstanceOf(SummaryAiUnavailableError);
   });
 
   it("anonymizes authors as User N by default", async () => {
@@ -351,8 +416,10 @@ describe("summarize", () => {
 
 describe("renderSummary", () => {
   it("omits empty categories and renders populated ones as bullets", () => {
-    const embed = renderSummary(sampleSummary, { capped: false });
-    const data = embed.toJSON();
+    const embeds = renderSummary(sampleSummary, { capped: false });
+
+    expect(embeds).toHaveLength(1);
+    const data = embeds[0]!.toJSON();
 
     expect(data.description).toBe("Here is what mattered.");
     expect(data.fields?.map((field) => field.name)).toEqual(["Updates", "Topics"]);
@@ -361,7 +428,7 @@ describe("renderSummary", () => {
   });
 
   it("falls back to a placeholder overview when nothing is substantive", () => {
-    const embed = renderSummary(
+    const embeds = renderSummary(
       {
         overview: "",
         updates: [],
@@ -374,32 +441,117 @@ describe("renderSummary", () => {
       { capped: false },
     );
 
-    expect(embed.toJSON().description).toBe("Not much substantive activity to report.");
-    expect(embed.toJSON().fields ?? []).toHaveLength(0);
+    expect(embeds).toHaveLength(1);
+    expect(embeds[0]!.toJSON().description).toBe("Not much substantive activity to report.");
+    expect(embeds[0]!.toJSON().fields ?? []).toHaveLength(0);
   });
 
-  it("notes cap, first-check, and trimming in the footer", () => {
+  it("notes cap and first-check in the footer without trimming when it fits", () => {
     const manyUpdates = Array.from({ length: 12 }, (_, index) => `update ${index}`);
-    const embed = renderSummary(
+    const embeds = renderSummary(
       { ...sampleSummary, updates: manyUpdates },
       { capped: true, firstCheck: true },
     );
-    const data = embed.toJSON();
+    const data = embeds[0]!.toJSON();
 
     expect(data.footer?.text).toContain("First check here");
     expect(data.footer?.text).toContain("500-message cap");
-    expect(data.footer?.text).toContain("trimmed");
-    expect(data.fields?.[0]?.value.split("\n")).toHaveLength(8);
+    expect(data.footer?.text).not.toContain("trimmed");
+    // All 12 short updates fit in one embed now — nothing is dropped.
+    expect(data.fields?.[0]?.value.split("\n")).toHaveLength(12);
   });
 
-  it("truncates an overlong field below the Discord limit", () => {
+  it("keeps every field value at or below Discord's 1024 limit", () => {
     const longItems = Array.from({ length: 8 }, () => "x".repeat(200));
-    const embed = renderSummary({ ...sampleSummary, topics: longItems }, { capped: false });
-    const topics = embed.toJSON().fields?.find((field) => field.name === "Topics");
+    const embeds = renderSummary({ ...sampleSummary, topics: longItems }, { capped: false });
 
-    expect(topics?.value.length).toBeLessThanOrEqual(700);
-    expect(topics?.value.endsWith("…")).toBe(true);
-    expect(embed.toJSON().footer?.text).toContain("trimmed");
+    for (const embed of embeds) {
+      for (const field of embed.toJSON().fields ?? []) {
+        expect(field.value.length).toBeLessThanOrEqual(1024);
+      }
+    }
+  });
+
+  it("spills overflow into additional embeds without dropping any bullets", () => {
+    // A field value caps at ~1000 chars (≈ two ~450-char bullets), and an embed
+    // caps at ~5500. Sixteen such bullets total well over one embed's budget, so
+    // they pack into continuation fields and spill into a second embed — while
+    // staying well under the 10-embed max.
+    const bulletCount = 16;
+    const bullets = Array.from({ length: bulletCount }, (_, index) =>
+      `${index}-${"y".repeat(450)}`,
+    );
+    const embeds = renderSummary({ ...sampleSummary, topics: bullets }, { capped: false });
+
+    expect(embeds.length).toBeGreaterThan(1);
+    expect(embeds.length).toBeLessThanOrEqual(10);
+
+    // No "trimmed" note: everything fit across the embeds.
+    expect(embeds[0]!.toJSON().footer?.text).toBeUndefined();
+
+    // Every embed stays under Discord's per-embed and per-field ceilings.
+    for (const embed of embeds) {
+      const data = embed.toJSON();
+      const fields = data.fields ?? [];
+      let total = (data.title?.length ?? 0) + (data.description?.length ?? 0);
+      for (const field of fields) {
+        expect(field.value.length).toBeLessThanOrEqual(1024);
+        total += field.name.length + field.value.length;
+      }
+      expect(total).toBeLessThanOrEqual(6000);
+    }
+
+    // Reassemble the Topics bullets across all embeds and confirm each input
+    // bullet's identifying prefix survives — nothing was dropped.
+    const renderedTopicValues = embeds
+      .flatMap((embed) => embed.toJSON().fields ?? [])
+      .filter((field) => field.name === "Topics" || field.name === "Topics (cont.)")
+      .map((field) => field.value);
+    const allBulletLines = renderedTopicValues.join("\n").split("\n");
+
+    expect(allBulletLines).toHaveLength(bulletCount);
+    for (let i = 0; i < bulletCount; i += 1) {
+      expect(allBulletLines.some((line) => line.startsWith(`• ${i}-`))).toBe(true);
+    }
+  });
+
+  it("never exceeds Discord's 6000-char embed ceiling when many categories are full", () => {
+    // A large overview plus several packed categories forces multiple full fields
+    // into the same embed. The per-embed budget check must account for a field's
+    // already-accumulated value; otherwise a committed embed blows past 6000 and
+    // Discord rejects the whole message.
+    const items = Array.from({ length: 12 }, (_, i) => `${i}-${"z".repeat(120)}`);
+    const summary = {
+      overview: "o".repeat(3500),
+      updates: items,
+      topics: items,
+      decisions: items,
+      openQuestions: items,
+      actionItems: items,
+      heatedConversations: items,
+    };
+
+    const embeds = renderSummary(summary, { capped: false });
+
+    expect(embeds.length).toBeLessThanOrEqual(10);
+    for (const embed of embeds) {
+      const data = embed.toJSON();
+      let total = (data.title?.length ?? 0) + (data.description?.length ?? 0);
+      for (const field of data.fields ?? []) {
+        expect(field.value.length).toBeLessThanOrEqual(1024);
+        total += field.name.length + field.value.length;
+      }
+      total += data.footer?.text.length ?? 0;
+      expect(total).toBeLessThanOrEqual(6000);
+    }
+
+    // Nothing dropped: every bullet across all six categories survives.
+    const renderedLines = embeds
+      .flatMap((embed) => embed.toJSON().fields ?? [])
+      .map((field) => field.value)
+      .join("\n")
+      .split("\n");
+    expect(renderedLines).toHaveLength(6 * items.length);
   });
 });
 
@@ -417,21 +569,31 @@ describe("summary command", () => {
     };
   });
 
-  it("posts the summary publicly and clears the ephemeral placeholder when visible is set", async () => {
-    const { interaction, followUp, deleteReply } = createCommandInteraction({ visible: true });
+  it("defers ephemerally, then posts the summary publicly when visible is set", async () => {
+    const { interaction, deferReply, editReply, followUp, deleteReply } = createCommandInteraction({
+      visible: true,
+    });
 
     await handleSummaryCommand(interaction, service);
 
-    expect(followUp).toHaveBeenCalledWith(expect.objectContaining({ ephemeral: false }));
+    // The loading/error state is private; only the successful summary goes public.
+    expect(deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    const posted = followUp.mock.calls[0]?.[0] as unknown as {
+      embeds?: unknown[];
+      ephemeral?: boolean;
+    };
+    expect(posted.embeds).toHaveLength(1);
+    expect(posted.ephemeral).toBe(false);
     expect(deleteReply).toHaveBeenCalled();
+    expect(editReply).not.toHaveBeenCalled();
   });
 
-  it("keeps the summary private by default", async () => {
-    const { interaction, followUp, editReply } = createCommandInteraction({ visible: false });
+  it("defers ephemerally and keeps the summary private when visible is false", async () => {
+    const { interaction, deferReply, editReply } = createCommandInteraction({ visible: false });
 
     await handleSummaryCommand(interaction, service);
 
-    expect(followUp).not.toHaveBeenCalled();
+    expect(deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     const reply = editReply.mock.calls[0]?.[0] as unknown as { embeds?: unknown[] };
     expect(reply.embeds).toHaveLength(1);
   });
@@ -452,7 +614,7 @@ function createCommandInteraction(args: { visible: boolean }) {
   const reply = vi.fn(async (_options?: unknown) => undefined);
   const editReply = vi.fn(async (_options?: unknown) => undefined);
   const followUp = vi.fn(async (_options?: unknown) => undefined);
-  const deleteReply = vi.fn(async (_options?: unknown) => undefined);
+  const deleteReply = vi.fn(async () => undefined);
   const deferReply = vi.fn(async function defer(this: { deferred: boolean }) {
     this.deferred = true;
   });

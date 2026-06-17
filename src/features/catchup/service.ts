@@ -2,6 +2,7 @@ import { memberCanSummon, type Requester } from "../guild-config/access.js";
 import { fetchMessagesSince, isMissingAccessError, type MessageFetchChannel } from "../summary/fetch.js";
 import {
   summarize as summarizeMessages,
+  SummaryAiUnavailableError,
   type StructuredSummary,
   type SummaryAiClient,
 } from "../summary/summarize.js";
@@ -21,7 +22,8 @@ export type CatchupResult =
   | { status: "not_enabled" }
   | { status: "empty"; firstCheck: boolean }
   | { status: "missing_content"; messageCount: number }
-  | { status: "missing_permissions" };
+  | { status: "missing_permissions" }
+  | { status: "ai_unavailable" };
 
 export type CatchupInput = {
   guildId: string;
@@ -92,17 +94,27 @@ export function createCatchupService(
         return { status: "missing_content", messageCount: fetched.messages.length };
       }
 
-      const summary = await summarizeMessages(
-        messagesWithContent,
-        {
-          windowLabel: firstCheck
-            ? `from the last ${firstCheckLookbackHours} hour(s)`
-            : `since ${since.toISOString()}`,
-          capped: fetched.capped,
-          anonymize: settings.anonymize,
-        },
-        ai,
-      );
+      let summary;
+      try {
+        summary = await summarizeMessages(
+          messagesWithContent,
+          {
+            windowLabel: firstCheck
+              ? `from the last ${firstCheckLookbackHours} hour(s)`
+              : `since ${since.toISOString()}`,
+            capped: fetched.capped,
+            anonymize: settings.anonymize,
+          },
+          ai,
+        );
+      } catch (err) {
+        if (err instanceof SummaryAiUnavailableError) {
+          // Do not advance the checkpoint: leave the window so a retry can
+          // still catch up the same messages.
+          return { status: "ai_unavailable" };
+        }
+        throw err;
+      }
 
       await repo.setCheckpoint(input.guildId, input.channelId, input.userId, requestStartedAt);
 

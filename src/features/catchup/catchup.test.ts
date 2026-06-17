@@ -1,4 +1,10 @@
-import { ChannelType, Collection, type ChatInputCommandInteraction, type Snowflake } from "discord.js";
+import {
+  ChannelType,
+  Collection,
+  MessageFlags,
+  type ChatInputCommandInteraction,
+  type Snowflake,
+} from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleCatchupCommand } from "./command.js";
 import type { CatchupRepo } from "./repo.js";
@@ -141,6 +147,60 @@ describe("catch-up service", () => {
     );
   });
 
+  it("falls back to the next model when the first one throws", async () => {
+    const generateContent = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("primary model exploded"))
+      .mockResolvedValueOnce({ text: catchupSummaryJson });
+    ai = { models: { generateContent } };
+    const channel = createChannel([
+      message("3", "Recent launch update", "2026-06-17T11:30:00.000Z", "user-1"),
+    ]);
+    const service = createCatchupService(repo, ai);
+
+    await expect(
+      service.catchUp({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        userId: "user-9",
+        channel,
+        requester: anyoneRequester,
+      }),
+    ).resolves.toMatchObject({ status: "ok", summary: catchupSummary });
+
+    expect(generateContent).toHaveBeenCalledTimes(2);
+    expect(generateContent).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ model: "gemini-2.5-flash" }),
+    );
+    expect(generateContent).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ model: "gemini-2.5-flash-lite" }),
+    );
+    expect(repo.setCheckpoint).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns ai_unavailable without advancing the checkpoint when all models fail", async () => {
+    ai = { models: { generateContent: vi.fn().mockRejectedValue(new Error("rate limited")) } };
+    const channel = createChannel([
+      message("3", "Recent launch update", "2026-06-17T11:30:00.000Z", "user-1"),
+    ]);
+    const service = createCatchupService(repo, ai);
+
+    await expect(
+      service.catchUp({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        userId: "user-9",
+        channel,
+        requester: anyoneRequester,
+      }),
+    ).resolves.toEqual({ status: "ai_unavailable" });
+
+    expect(ai.models.generateContent).toHaveBeenCalledTimes(2);
+    expect(repo.setCheckpoint).not.toHaveBeenCalled();
+  });
+
   it("returns not_enabled without fetching or touching checkpoints", async () => {
     repo.isChannelEnabled = vi.fn(async () => false);
     const channel = createChannel([
@@ -232,7 +292,7 @@ describe("catch-up command", () => {
 
     await handleCatchupCommand(interaction, service);
 
-    expect(deferReply).toHaveBeenCalledWith({ ephemeral: true });
+    expect(deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     expect(service.catchUp).toHaveBeenCalledWith({
       guildId: "guild-1",
       channelId: "channel-1",
@@ -259,7 +319,7 @@ describe("catch-up command", () => {
     expect(service.catchUp).not.toHaveBeenCalled();
     expect(reply).toHaveBeenCalledWith({
       content: "Use this command in a text channel or thread I can summarize.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   });
 });

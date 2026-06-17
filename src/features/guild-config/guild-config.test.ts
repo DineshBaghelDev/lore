@@ -1,5 +1,6 @@
 import {
   ChannelType,
+  MessageFlags,
   PermissionFlagsBits,
   PermissionsBitField,
   type ChatInputCommandInteraction,
@@ -112,7 +113,7 @@ describe("guild config command", () => {
     expect(service.enableChannel).toHaveBeenCalledWith("guild-1", "channel-1");
     expect(reply).toHaveBeenCalledWith({
       content: "<#channel-1> enabled for summaries.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   });
 
@@ -127,7 +128,7 @@ describe("guild config command", () => {
     expect(service.disableChannel).toHaveBeenCalledWith("guild-1", "thread-1");
     expect(reply).toHaveBeenCalledWith({
       content: "<#thread-1> disabled.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   });
 
@@ -139,7 +140,7 @@ describe("guild config command", () => {
     expect(service.listEnabledChannels).toHaveBeenCalledWith("guild-1");
     expect(reply).toHaveBeenCalledWith({
       content: "Enabled channels:\n<#10>\n<#20>",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   });
 
@@ -154,7 +155,7 @@ describe("guild config command", () => {
     expect(service.enableChannel).not.toHaveBeenCalled();
     expect(reply).toHaveBeenCalledWith({
       content: "Pick a text channel or thread I can summarize.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   });
 
@@ -169,7 +170,7 @@ describe("guild config command", () => {
     expect(service.enableChannel).not.toHaveBeenCalled();
     expect(reply).toHaveBeenCalledWith({
       content: "You need Manage Server permission to configure summary channels.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   });
 
@@ -185,7 +186,7 @@ describe("guild config command", () => {
     expect(service.setSummonRole).toHaveBeenCalledWith("guild-1", "role-7");
     expect(reply).toHaveBeenCalledWith({
       content: "Only members with <@&role-7> (or Manage Server) can request summaries now.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   });
 
@@ -197,7 +198,7 @@ describe("guild config command", () => {
     expect(service.setSummonRole).toHaveBeenCalledWith("guild-1", null);
     expect(reply).toHaveBeenCalledWith({
       content: "Anyone can request summaries now.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   });
 
@@ -213,7 +214,7 @@ describe("guild config command", () => {
     expect(service.setAnonymize).toHaveBeenCalledWith("guild-1", false);
     expect(reply).toHaveBeenCalledWith({
       content: "Summaries will use members' server display names.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   });
 
@@ -229,7 +230,7 @@ describe("guild config command", () => {
     expect(service.setRetentionDays).toHaveBeenCalledWith("guild-1", 30);
     expect(reply).toHaveBeenCalledWith({
       content: "Stale catch-up checkpoints will be pruned after 30 day(s).",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   });
 
@@ -247,7 +248,7 @@ describe("guild config command", () => {
       content:
         "This permanently deletes all stored config and checkpoints for this server. " +
         "Re-run with `confirm: True` to proceed.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   });
 
@@ -265,7 +266,7 @@ describe("guild config command", () => {
       content:
         "Deleted all stored data for this server (channel config and catch-up checkpoints). " +
         "No message content was ever stored.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   });
 });

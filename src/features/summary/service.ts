@@ -4,6 +4,7 @@ import { fetchMessagesSince, isMissingAccessError, type MessageFetchChannel } fr
 import { summaryRepo, type SummaryRepo } from "./repo.js";
 import {
   summarize as summarizeMessages,
+  SummaryAiUnavailableError,
   type StructuredSummary,
   type SummaryAiClient,
 } from "./summarize.js";
@@ -14,7 +15,8 @@ export type SummaryResult =
   | { status: "not_enabled" }
   | { status: "empty" }
   | { status: "missing_content"; messageCount: number }
-  | { status: "missing_permissions" };
+  | { status: "missing_permissions" }
+  | { status: "ai_unavailable" };
 
 export type SummarizeInput = {
   guildId: string;
@@ -68,15 +70,23 @@ export function createSummaryService(
         return { status: "missing_content", messageCount: fetched.messages.length };
       }
 
-      const summary = await summarizeMessages(
-        messagesWithContent,
-        {
-          windowLabel: `from the last ${input.hours} hour(s)`,
-          capped: fetched.capped,
-          anonymize: settings.anonymize,
-        },
-        ai,
-      );
+      let summary;
+      try {
+        summary = await summarizeMessages(
+          messagesWithContent,
+          {
+            windowLabel: `from the last ${input.hours} hour(s)`,
+            capped: fetched.capped,
+            anonymize: settings.anonymize,
+          },
+          ai,
+        );
+      } catch (err) {
+        if (err instanceof SummaryAiUnavailableError) {
+          return { status: "ai_unavailable" };
+        }
+        throw err;
+      }
 
       return {
         status: "ok",

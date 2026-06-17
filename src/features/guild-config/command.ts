@@ -1,5 +1,6 @@
 import {
   ChannelType,
+  MessageFlags,
   PermissionFlagsBits,
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
@@ -356,9 +357,9 @@ async function replyEphemeral(
   options: InteractionReplyOptions,
 ): Promise<void> {
   if (interaction.replied || interaction.deferred) {
-    await interaction.followUp({ ...options, ephemeral: true });
+    await interaction.followUp({ ...options, flags: MessageFlags.Ephemeral });
     return;
   }
 
-  await interaction.reply({ ...options, ephemeral: true });
+  await interaction.reply({ ...options, flags: MessageFlags.Ephemeral });
 }
