@@ -37,12 +37,15 @@ config lives in its own base rather than under `/lore`.
   (perms: Manage Server, guild-only, ephemeral)
   -> add/remove an individual member on the summon allow-list
 
+`/lore-config access admins-only` (perms: Manage Server, guild-only, ephemeral)
+  -> lock summaries to Manage Server members only (flag overrides the allow-list)
+
 `/lore-config access clear` (perms: Manage Server, guild-only, ephemeral)
-  -> clear the allow-list so anyone may request summaries again
+  -> clear all restrictions (allow-list + admins-only) so anyone may request summaries
 
 `/lore-config access show` (perms: Manage Server, guild-only, ephemeral)
-  -> current summon allow-list (role/user mentions, or "anyone"). Empty list = anyone;
-     Manage Server is always allowed.
+  -> current summon access: "locked down" (admins-only), the role/user allow-list, or
+     "anyone". Empty list = anyone; Manage Server is always allowed.
 
 `/lore-config privacy anonymize [enabled: bool]` (perms: Manage Server, guild-only, ephemeral)
   -> on = label authors "User N"; off = use server display names
@@ -96,10 +99,11 @@ config lives in its own base rather than under `/lore`.
   - `disableChannel(guildId, channelId): Promise<void>`
   - `listEnabledChannels(guildId): Promise<string[]>` - channel IDs
   - `addSummonRole(guildId, roleId)`, `removeSummonRole(guildId, roleId)`,
-    `addSummonUser(guildId, userId)`, `removeSummonUser(guildId, userId)`,
-    `clearSummonAccess(guildId)` - manage the summon allow-list (each add ensures
-    the guild row first).
-  - `getSummonPrincipals(guildId): Promise<{ roleIds; userIds }>`
+    `addSummonUser(guildId, userId)`, `removeSummonUser(guildId, userId)` - manage the
+    summon allow-list (each add ensures the guild row + leaves admins-only mode).
+  - `lockToAdmins(guildId)` - admins-only lockdown; `clearSummonAccess(guildId)` -
+    clear allow-list + admins-only (back to everyone).
+  - `getSummonAccess(guildId): Promise<{ adminsOnly; roleIds; userIds }>`
   - `setAnonymize(guildId, enabled)`, `setRetentionDays(guildId, days)`,
     `deleteGuildData(guildId)`,
     `getGuildConfig(guildId): Promise<{ anonymize; retentionDays }>`
@@ -109,10 +113,11 @@ config lives in its own base rather than under `/lore`.
     summon allow-list (role/user ids) + anonymize. Used by summary & catch-up repos.
 
 `guild-config/access.ts` (shared summon gate)
-  - `memberCanSummon(settings, requester): boolean` - allow if the allow-list is empty,
-    requester has Manage Server, requester's id is listed, or requester holds a listed role.
+  - `memberCanSummon(settings, requester): boolean` - admins-only mode allows only Manage
+    Server; otherwise allow if the allow-list is empty, requester has Manage Server,
+    requester's id is listed, or requester holds a listed role.
   - `getRequester(interaction): { userId; roleIds; hasManageGuild }` - extract gate inputs.
-  - `GuildSettings` = `{ summonRoleIds: string[]; summonUserIds: string[]; anonymize: boolean }`.
+  - `GuildSettings` = `{ adminsOnly: boolean; summonRoleIds: string[]; summonUserIds: string[]; anonymize: boolean }`.
 
 `privacy/prune.ts`
   - `pruneStaleCheckpoints(repo?, now?): Promise<number>` - per guild, delete

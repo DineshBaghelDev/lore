@@ -6,6 +6,7 @@ import { PermissionFlagsBits, type ChatInputCommandInteraction } from "discord.j
  * and anonymization rules.
  */
 export type GuildSettings = {
+  adminsOnly: boolean;
   summonRoleIds: string[];
   summonUserIds: string[];
   anonymize: boolean;
@@ -19,15 +20,20 @@ export type Requester = {
 };
 
 /**
- * Decide whether a member may request summaries. An empty allow-list (no roles
- * and no users configured) means everyone may summon; otherwise the member must
- * be listed by user id, hold a listed role, or have Manage Server.
+ * Decide whether a member may request summaries. In admins-only mode only Manage
+ * Server members may summon. Otherwise an empty allow-list (no roles and no users
+ * configured) means everyone may summon; with a non-empty list the member must be
+ * listed by user id, hold a listed role, or have Manage Server.
  */
 export function memberCanSummon(
-  settings: Pick<GuildSettings, "summonRoleIds" | "summonUserIds">,
+  settings: Pick<GuildSettings, "adminsOnly" | "summonRoleIds" | "summonUserIds">,
   requester: Requester,
 ): boolean {
-  const { summonRoleIds, summonUserIds } = settings;
+  const { adminsOnly, summonRoleIds, summonUserIds } = settings;
+
+  if (adminsOnly) {
+    return requester.hasManageGuild;
+  }
 
   if (summonRoleIds.length === 0 && summonUserIds.length === 0) {
     return true;

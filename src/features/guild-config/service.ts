@@ -2,7 +2,7 @@ import {
   guildConfigRepo,
   type GuildConfigRepo,
   type GuildConfigValues,
-  type SummonPrincipals,
+  type SummonAccess,
 } from "./repo.js";
 
 export interface GuildConfigService {
@@ -13,8 +13,9 @@ export interface GuildConfigService {
   removeSummonRole(guildId: string, roleId: string): Promise<void>;
   addSummonUser(guildId: string, userId: string): Promise<void>;
   removeSummonUser(guildId: string, userId: string): Promise<void>;
+  lockToAdmins(guildId: string): Promise<void>;
   clearSummonAccess(guildId: string): Promise<void>;
-  getSummonPrincipals(guildId: string): Promise<SummonPrincipals>;
+  getSummonAccess(guildId: string): Promise<SummonAccess>;
   setAnonymize(guildId: string, enabled: boolean): Promise<void>;
   setRetentionDays(guildId: string, days: number): Promise<void>;
   getGuildConfig(guildId: string): Promise<GuildConfigValues>;
@@ -39,8 +40,10 @@ export function createGuildConfigService(repo: GuildConfigRepo = guildConfigRepo
     },
 
     async addSummonRole(guildId, roleId) {
-      // ensureGuild first: summon_principals has an FK to guilds.
-      await repo.ensureGuild(guildId);
+      // setAdminsOnly(false) creates the guild row (satisfying the FK from
+      // summon_principals) and leaves lockdown: granting a role implies the
+      // server no longer wants admins-only mode.
+      await repo.setAdminsOnly(guildId, false);
       await repo.addSummonPrincipal(guildId, "role", roleId);
     },
 
@@ -49,7 +52,7 @@ export function createGuildConfigService(repo: GuildConfigRepo = guildConfigRepo
     },
 
     async addSummonUser(guildId, userId) {
-      await repo.ensureGuild(guildId);
+      await repo.setAdminsOnly(guildId, false);
       await repo.addSummonPrincipal(guildId, "user", userId);
     },
 
@@ -57,12 +60,18 @@ export function createGuildConfigService(repo: GuildConfigRepo = guildConfigRepo
       await repo.removeSummonPrincipal(guildId, "user", userId);
     },
 
-    async clearSummonAccess(guildId) {
-      await repo.clearSummonPrincipals(guildId);
+    async lockToAdmins(guildId) {
+      // The flag takes precedence over the allow-list, which is left intact.
+      await repo.setAdminsOnly(guildId, true);
     },
 
-    async getSummonPrincipals(guildId) {
-      return repo.getSummonPrincipals(guildId);
+    async clearSummonAccess(guildId) {
+      await repo.clearSummonPrincipals(guildId);
+      await repo.setAdminsOnly(guildId, false);
+    },
+
+    async getSummonAccess(guildId) {
+      return repo.getSummonAccess(guildId);
     },
 
     async setAnonymize(guildId, enabled) {

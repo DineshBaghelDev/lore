@@ -120,8 +120,13 @@ export const guildConfigCommand = new SlashCommandBuilder()
       )
       .addSubcommand((subcommand) =>
         subcommand
+          .setName("admins-only")
+          .setDescription("Lock summaries to Manage Server members only."),
+      )
+      .addSubcommand((subcommand) =>
+        subcommand
           .setName("clear")
-          .setDescription("Clear the allow-list so everyone may request summaries."),
+          .setDescription("Clear all restrictions so everyone may request summaries."),
       )
       .addSubcommand((subcommand) =>
         subcommand.setName("show").setDescription("Show who may request summaries."),
@@ -316,16 +321,31 @@ async function handleAccessGroup(
     return;
   }
 
+  if (subcommand === "admins-only") {
+    await service.lockToAdmins(guildId);
+    await replyEphemeral(interaction, {
+      content: "Locked down. Only members with Manage Server can request summaries now.",
+    });
+    return;
+  }
+
   if (subcommand === "clear") {
     await service.clearSummonAccess(guildId);
     await replyEphemeral(interaction, {
-      content: "Allow-list cleared. Anyone can request summaries now.",
+      content: "Restrictions cleared. Anyone can request summaries now.",
     });
     return;
   }
 
   if (subcommand === "show") {
-    const { roleIds, userIds } = await service.getSummonPrincipals(guildId);
+    const { adminsOnly, roleIds, userIds } = await service.getSummonAccess(guildId);
+
+    if (adminsOnly) {
+      await replyEphemeral(interaction, {
+        content: "Locked down: only members with Manage Server can request summaries.",
+      });
+      return;
+    }
 
     if (roleIds.length === 0 && userIds.length === 0) {
       await replyEphemeral(interaction, {

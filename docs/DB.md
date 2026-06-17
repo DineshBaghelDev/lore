@@ -13,6 +13,8 @@
   - `id` (text PK, Discord guild snowflake), `created_at`
   - `summon_role_id` — removed in mig 0005; replaced by the `summon_principals`
     allow-list (was added in mig 0003).
+  - `summon_admins_only` (bool, default false, mig 0006) — when true, only Manage
+    Server members may request summaries; takes precedence over `summon_principals`.
   - `anonymize` (bool, default true, mig 0004) — when true, summaries label authors
     "User N"; when false, prompts use members' server display names.
   - `retention_days` (int, default 7, mig 0004) — stale `user_checkpoints` are pruned

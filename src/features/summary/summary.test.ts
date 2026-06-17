@@ -43,7 +43,7 @@ vi.mock("../../lib/gemini.js", () => ({
 vi.mock("./repo.js", () => ({
   summaryRepo: {
     isChannelEnabled: vi.fn(async () => true),
-    getGuildSettings: vi.fn(async () => ({ summonRoleIds: [], summonUserIds: [], anonymize: true })),
+    getGuildSettings: vi.fn(async () => ({ adminsOnly: false, summonRoleIds: [], summonUserIds: [], anonymize: true })),
   },
 }));
 
@@ -59,7 +59,7 @@ describe("summary service", () => {
 
     repo = {
       isChannelEnabled: vi.fn(async () => true),
-      getGuildSettings: vi.fn(async () => ({ summonRoleIds: [], summonUserIds: [], anonymize: true })),
+      getGuildSettings: vi.fn(async () => ({ adminsOnly: false, summonRoleIds: [], summonUserIds: [], anonymize: true })),
     };
     ai = {
       models: {
@@ -168,7 +168,7 @@ describe("summary service", () => {
   });
 
   it("returns not_allowed when the requester lacks the summon role", async () => {
-    repo.getGuildSettings = vi.fn(async () => ({ summonRoleIds: ["role-1"], summonUserIds: [], anonymize: true }));
+    repo.getGuildSettings = vi.fn(async () => ({ adminsOnly: false, summonRoleIds: ["role-1"], summonUserIds: [], anonymize: true }));
     const channel = createChannel([message("1", "Hi", "2026-06-17T11:30:00.000Z", "user-1")]);
     const service = createSummaryService(repo, ai);
 
@@ -188,7 +188,7 @@ describe("summary service", () => {
   });
 
   it("allows a member holding the configured summon role", async () => {
-    repo.getGuildSettings = vi.fn(async () => ({ summonRoleIds: ["role-1"], summonUserIds: [], anonymize: true }));
+    repo.getGuildSettings = vi.fn(async () => ({ adminsOnly: false, summonRoleIds: ["role-1"], summonUserIds: [], anonymize: true }));
     const channel = createChannel([message("1", "Hi", "2026-06-17T11:30:00.000Z", "user-1")]);
     const service = createSummaryService(repo, ai);
 

@@ -13,6 +13,10 @@ export type SummonPrincipals = {
   userIds: string[];
 };
 
+export type SummonAccess = SummonPrincipals & {
+  adminsOnly: boolean;
+};
+
 export interface GuildConfigRepo {
   ensureGuild(guildId: string): Promise<void>;
   setChannelEnabled(guildId: string, channelId: string, enabled: boolean): Promise<void>;
@@ -20,7 +24,8 @@ export interface GuildConfigRepo {
   addSummonPrincipal(guildId: string, type: SummonPrincipalType, id: string): Promise<void>;
   removeSummonPrincipal(guildId: string, type: SummonPrincipalType, id: string): Promise<void>;
   clearSummonPrincipals(guildId: string): Promise<void>;
-  getSummonPrincipals(guildId: string): Promise<SummonPrincipals>;
+  setAdminsOnly(guildId: string, enabled: boolean): Promise<void>;
+  getSummonAccess(guildId: string): Promise<SummonAccess>;
   setAnonymize(guildId: string, enabled: boolean): Promise<void>;
   setRetentionDays(guildId: string, days: number): Promise<void>;
   getGuildConfig(guildId: string): Promise<GuildConfigValues>;
@@ -41,7 +46,7 @@ function failOnError(error: { message: string } | null, action: string): void {
 export async function loadGuildSettings(guildId: string): Promise<GuildSettings> {
   const { data, error } = await db
     .from("guilds")
-    .select("anonymize")
+    .select("anonymize, summon_admins_only")
     .eq("id", guildId)
     .maybeSingle();
 
@@ -50,6 +55,7 @@ export async function loadGuildSettings(guildId: string): Promise<GuildSettings>
   const principals = await loadSummonPrincipals(guildId);
 
   return {
+    adminsOnly: data?.summon_admins_only ?? false,
     summonRoleIds: principals.roleIds,
     summonUserIds: principals.userIds,
     anonymize: data?.anonymize ?? true,
@@ -142,8 +148,21 @@ export const guildConfigRepo: GuildConfigRepo = {
     failOnError(error, "Failed to clear summon allow-list");
   },
 
-  async getSummonPrincipals(guildId) {
-    return loadSummonPrincipals(guildId);
+  async setAdminsOnly(guildId, enabled) {
+    const { error } = await db
+      .from("guilds")
+      .upsert({ id: guildId, summon_admins_only: enabled }, { onConflict: "id" });
+
+    failOnError(error, "Failed to update admins-only setting");
+  },
+
+  async getSummonAccess(guildId) {
+    const settings = await loadGuildSettings(guildId);
+    return {
+      adminsOnly: settings.adminsOnly,
+      roleIds: settings.summonRoleIds,
+      userIds: settings.summonUserIds,
+    };
   },
 
   async setAnonymize(guildId, enabled) {

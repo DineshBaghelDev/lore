@@ -25,6 +25,8 @@
 - [x] Access control (admin-configurable summon role) + graceful permission-failure handling
   - [x] Symmetric grant/revoke: `summon_principals` allow-list (roles + users) replacing the
         single `summon_role_id` column (mig 0005); `access add-role/remove-role/add-user/remove-user/clear/show`
+  - [x] `access admins-only` lockdown mode (`guilds.summon_admins_only`, mig 0006) — only
+        Manage Server may summon; overrides the allow-list
 - [x] Ephemeral loading/errors + `visible` flag controlling public vs. private summary delivery
 - [x] Structured summary generation via Gemini (updates, topics, decisions, open questions, action items, heated convos)
 - [x] Bot skeleton & deploy (discord.js gateway, slash-command registration, Supabase + Gemini clients, Railway worker, env config)

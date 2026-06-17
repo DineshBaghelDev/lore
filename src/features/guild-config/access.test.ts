@@ -8,7 +8,7 @@ const requester = (overrides: Partial<Requester> = {}): Requester => ({
   ...overrides,
 });
 
-const empty = { summonRoleIds: [], summonUserIds: [] };
+const empty = { adminsOnly: false, summonRoleIds: [], summonUserIds: [] };
 
 describe("memberCanSummon", () => {
   it("allows everyone when the allow-list is empty", () => {
@@ -17,28 +17,44 @@ describe("memberCanSummon", () => {
 
   it("allows members holding an allowed role", () => {
     expect(
-      memberCanSummon({ summonRoleIds: ["r1"], summonUserIds: [] }, requester({ roleIds: ["r1", "r2"] })),
+      memberCanSummon(
+        { adminsOnly: false, summonRoleIds: ["r1"], summonUserIds: [] },
+        requester({ roleIds: ["r1", "r2"] }),
+      ),
     ).toBe(true);
   });
 
   it("allows members listed by user id", () => {
     expect(
-      memberCanSummon({ summonRoleIds: ["r1"], summonUserIds: ["u9"] }, requester({ userId: "u9" })),
+      memberCanSummon(
+        { adminsOnly: false, summonRoleIds: ["r1"], summonUserIds: ["u9"] },
+        requester({ userId: "u9" }),
+      ),
     ).toBe(true);
   });
 
   it("allows Manage Server members regardless of the allow-list", () => {
     expect(
-      memberCanSummon({ summonRoleIds: ["r1"], summonUserIds: [] }, requester({ hasManageGuild: true })),
+      memberCanSummon(
+        { adminsOnly: false, summonRoleIds: ["r1"], summonUserIds: [] },
+        requester({ hasManageGuild: true }),
+      ),
     ).toBe(true);
   });
 
   it("denies members not listed by role or user without Manage Server", () => {
     expect(
       memberCanSummon(
-        { summonRoleIds: ["r1"], summonUserIds: ["u9"] },
+        { adminsOnly: false, summonRoleIds: ["r1"], summonUserIds: ["u9"] },
         requester({ userId: "u1", roleIds: ["r2"] }),
       ),
     ).toBe(false);
+  });
+
+  it("allows only Manage Server members in admins-only mode", () => {
+    const lockedDown = { adminsOnly: true, summonRoleIds: ["r1"], summonUserIds: ["u9"] };
+    expect(memberCanSummon(lockedDown, requester({ hasManageGuild: true }))).toBe(true);
+    // Listed role/user no longer pass while locked down.
+    expect(memberCanSummon(lockedDown, requester({ userId: "u9", roleIds: ["r1"] }))).toBe(false);
   });
 });

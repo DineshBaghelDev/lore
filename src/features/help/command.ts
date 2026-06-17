@@ -43,7 +43,7 @@ export async function handleHelpCommand(
           name: "/lore-config  (Manage Server only)",
           value:
             "• `channel enable|disable|list` — choose which channels can be summarized.\n" +
-            "• `access add-role|remove-role|add-user|remove-user|clear|show` — control who may request summaries.\n" +
+            "• `access add-role|remove-role|add-user|remove-user|admins-only|clear|show` — control who may request summaries.\n" +
             "• `privacy anonymize|set-retention|delete-data|show` — anonymization, checkpoint retention, and data deletion.",
         },
       );

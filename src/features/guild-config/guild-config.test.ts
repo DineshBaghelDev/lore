@@ -18,7 +18,8 @@ vi.mock("./repo.js", () => ({
     addSummonPrincipal: vi.fn(async () => undefined),
     removeSummonPrincipal: vi.fn(async () => undefined),
     clearSummonPrincipals: vi.fn(async () => undefined),
-    getSummonPrincipals: vi.fn(async () => ({ roleIds: [], userIds: [] })),
+    setAdminsOnly: vi.fn(async () => undefined),
+    getSummonAccess: vi.fn(async () => ({ adminsOnly: false, roleIds: [], userIds: [] })),
     setAnonymize: vi.fn(async () => undefined),
     setRetentionDays: vi.fn(async () => undefined),
     getGuildConfig: vi.fn(async () => ({ anonymize: true, retentionDays: 7 })),
@@ -39,7 +40,8 @@ describe("guild config service", () => {
       addSummonPrincipal: vi.fn(async () => undefined),
       removeSummonPrincipal: vi.fn(async () => undefined),
       clearSummonPrincipals: vi.fn(async () => undefined),
-      getSummonPrincipals: vi.fn(async () => ({ roleIds: [], userIds: [] })),
+      setAdminsOnly: vi.fn(async () => undefined),
+      getSummonAccess: vi.fn(async () => ({ adminsOnly: false, roleIds: [], userIds: [] })),
       setAnonymize: vi.fn(async () => undefined),
       setRetentionDays: vi.fn(async () => undefined),
       getGuildConfig: vi.fn(async () => defaultConfig),
@@ -75,27 +77,42 @@ describe("guild config service", () => {
     expect(repo.getEnabledChannels).toHaveBeenCalledWith("guild-1");
   });
 
-  it("adds summon principals after ensuring the guild row exists", async () => {
+  it("adds summon principals and leaves admins-only mode", async () => {
     const service = createGuildConfigService(repo);
 
     await service.addSummonRole("guild-1", "role-7");
     await service.addSummonUser("guild-1", "user-3");
 
-    expect(repo.ensureGuild).toHaveBeenCalledWith("guild-1");
+    expect(repo.setAdminsOnly).toHaveBeenCalledWith("guild-1", false);
     expect(repo.addSummonPrincipal).toHaveBeenNthCalledWith(1, "guild-1", "role", "role-7");
     expect(repo.addSummonPrincipal).toHaveBeenNthCalledWith(2, "guild-1", "user", "user-3");
   });
 
-  it("removes and clears summon principals through the repo", async () => {
+  it("removes summon principals through the repo", async () => {
     const service = createGuildConfigService(repo);
 
     await service.removeSummonRole("guild-1", "role-7");
     await service.removeSummonUser("guild-1", "user-3");
-    await service.clearSummonAccess("guild-1");
 
     expect(repo.removeSummonPrincipal).toHaveBeenNthCalledWith(1, "guild-1", "role", "role-7");
     expect(repo.removeSummonPrincipal).toHaveBeenNthCalledWith(2, "guild-1", "user", "user-3");
+  });
+
+  it("locks summaries to admins via the flag", async () => {
+    const service = createGuildConfigService(repo);
+
+    await service.lockToAdmins("guild-1");
+
+    expect(repo.setAdminsOnly).toHaveBeenCalledWith("guild-1", true);
+  });
+
+  it("clears both the allow-list and admins-only mode", async () => {
+    const service = createGuildConfigService(repo);
+
+    await service.clearSummonAccess("guild-1");
+
     expect(repo.clearSummonPrincipals).toHaveBeenCalledWith("guild-1");
+    expect(repo.setAdminsOnly).toHaveBeenCalledWith("guild-1", false);
   });
 
   it("delegates privacy settings to the repo", async () => {
@@ -123,8 +140,9 @@ describe("guild config command", () => {
       removeSummonRole: vi.fn(async () => undefined),
       addSummonUser: vi.fn(async () => undefined),
       removeSummonUser: vi.fn(async () => undefined),
+      lockToAdmins: vi.fn(async () => undefined),
       clearSummonAccess: vi.fn(async () => undefined),
-      getSummonPrincipals: vi.fn(async () => ({ roleIds: [], userIds: [] })),
+      getSummonAccess: vi.fn(async () => ({ adminsOnly: false, roleIds: [], userIds: [] })),
       setAnonymize: vi.fn(async () => undefined),
       setRetentionDays: vi.fn(async () => undefined),
       getGuildConfig: vi.fn(async () => defaultConfig),
@@ -270,20 +288,36 @@ describe("guild config command", () => {
     });
   });
 
-  it("clears the summon allow-list so anyone may summon", async () => {
+  it("locks summaries to admins only", async () => {
+    const { interaction, reply } = createInteraction({ group: "access", subcommand: "admins-only" });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(service.lockToAdmins).toHaveBeenCalledWith("guild-1");
+    expect(reply).toHaveBeenCalledWith({
+      content: "Locked down. Only members with Manage Server can request summaries now.",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it("clears the summon restrictions so anyone may summon", async () => {
     const { interaction, reply } = createInteraction({ group: "access", subcommand: "clear" });
 
     await handleGuildConfigCommand(interaction, service);
 
     expect(service.clearSummonAccess).toHaveBeenCalledWith("guild-1");
     expect(reply).toHaveBeenCalledWith({
-      content: "Allow-list cleared. Anyone can request summaries now.",
+      content: "Restrictions cleared. Anyone can request summaries now.",
       flags: MessageFlags.Ephemeral,
     });
   });
 
   it("shows the configured summon allow-list", async () => {
-    service.getSummonPrincipals = vi.fn(async () => ({ roleIds: ["role-7"], userIds: ["user-3"] }));
+    service.getSummonAccess = vi.fn(async () => ({
+      adminsOnly: false,
+      roleIds: ["role-7"],
+      userIds: ["user-3"],
+    }));
     const { interaction, reply } = createInteraction({ group: "access", subcommand: "show" });
 
     await handleGuildConfigCommand(interaction, service);
@@ -291,6 +325,18 @@ describe("guild config command", () => {
     expect(reply).toHaveBeenCalledWith({
       content:
         "Summaries are restricted to the following (plus Manage Server):\n• <@&role-7>\n• <@user-3>",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it("reports admins-only on show", async () => {
+    service.getSummonAccess = vi.fn(async () => ({ adminsOnly: true, roleIds: [], userIds: [] }));
+    const { interaction, reply } = createInteraction({ group: "access", subcommand: "show" });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(reply).toHaveBeenCalledWith({
+      content: "Locked down: only members with Manage Server can request summaries.",
       flags: MessageFlags.Ephemeral,
     });
   });
