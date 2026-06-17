@@ -31,8 +31,11 @@ vi.mock("./repo.js", () => ({
     getCheckpoint: vi.fn(async () => null),
     setCheckpoint: vi.fn(async () => undefined),
     isChannelEnabled: vi.fn(async () => true),
+    getGuildSettings: vi.fn(async () => ({ summonRoleId: null, anonymize: true })),
   },
 }));
+
+const anyoneRequester = { roleIds: [], hasManageGuild: false };
 
 describe("catch-up service", () => {
   let repo: CatchupRepo;
@@ -46,6 +49,7 @@ describe("catch-up service", () => {
       getCheckpoint: vi.fn(async () => null),
       setCheckpoint: vi.fn(async () => undefined),
       isChannelEnabled: vi.fn(async () => true),
+      getGuildSettings: vi.fn(async () => ({ summonRoleId: null, anonymize: true })),
     };
     ai = {
       models: {
@@ -71,6 +75,7 @@ describe("catch-up service", () => {
         channelId: "channel-1",
         userId: "user-9",
         channel,
+        requester: anyoneRequester,
       }),
     ).resolves.toEqual({
       status: "ok",
@@ -115,6 +120,7 @@ describe("catch-up service", () => {
         channelId: "channel-1",
         userId: "user-9",
         channel,
+        requester: anyoneRequester,
       }),
     ).resolves.toMatchObject({
       status: "ok",
@@ -148,6 +154,7 @@ describe("catch-up service", () => {
         channelId: "channel-1",
         userId: "user-9",
         channel,
+        requester: anyoneRequester,
       }),
     ).resolves.toEqual({ status: "not_enabled" });
 
@@ -170,6 +177,7 @@ describe("catch-up service", () => {
         channelId: "channel-1",
         userId: "user-9",
         channel,
+        requester: anyoneRequester,
       }),
     ).resolves.toEqual({ status: "empty", firstCheck: false });
 
@@ -195,6 +203,7 @@ describe("catch-up service", () => {
         channelId: "channel-1",
         userId: "user-9",
         channel,
+        requester: anyoneRequester,
       }),
     ).resolves.toEqual({ status: "missing_content", messageCount: 2 });
 
@@ -229,6 +238,7 @@ describe("catch-up command", () => {
       channelId: "channel-1",
       userId: "user-9",
       channel: interaction.channel,
+      requester: { roleIds: [], hasManageGuild: false },
     });
 
     const reply = editReply.mock.calls[0]?.[0] as unknown as {
@@ -270,6 +280,9 @@ function createInteraction(args: { channel?: TestChannel } = {}) {
     guildId: "guild-1",
     user: { id: "user-9" },
     channel: args.channel ?? { id: "channel-1", type: ChannelType.GuildText },
+    options: {
+      getBoolean: () => false,
+    },
     replied: false,
     deferred: false,
     reply,

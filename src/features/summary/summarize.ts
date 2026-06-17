@@ -7,8 +7,8 @@ const defaultModel = "gemini-2.5-flash";
 /**
  * Typed structured summary. Each category is a list of short bullet strings;
  * an empty array means nothing in the conversation fit that category. Authors
- * are referred to anonymously ("User N") because the prompt never exposes real
- * identities.
+ * are referred to anonymously ("User N") unless the guild has turned the
+ * anonymize toggle off, in which case server display names are used.
  */
 export type StructuredSummary = {
   overview: string;
@@ -33,6 +33,8 @@ export interface SummaryAiClient {
 export type SummarizeOptions = {
   windowLabel: string;
   capped: boolean;
+  /** Anonymize authors as "User N". Defaults to true when omitted. */
+  anonymize?: boolean;
 };
 
 const responseSchema = {
@@ -112,6 +114,17 @@ function parseStructuredSummary(raw: string): StructuredSummary {
   };
 }
 
+function anonymousLabel(labels: Map<string, string>, authorId: string): string {
+  let label = labels.get(authorId);
+
+  if (!label) {
+    label = `User ${labels.size + 1}`;
+    labels.set(authorId, label);
+  }
+
+  return label;
+}
+
 function toStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) {
     return [];
@@ -124,17 +137,13 @@ function toStringArray(value: unknown): string[] {
 }
 
 function buildPrompt(messages: FetchedSummaryMessage[], options: SummarizeOptions): string {
+  const anonymize = options.anonymize !== false;
   const authorLabels = new Map<string, string>();
   const lines = messages
     .slice()
     .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
     .map((message) => {
-      let label = authorLabels.get(message.authorId);
-
-      if (!label) {
-        label = `User ${authorLabels.size + 1}`;
-        authorLabels.set(message.authorId, label);
-      }
+      const label = anonymize ? anonymousLabel(authorLabels, message.authorId) : message.authorName;
 
       return `[${new Date(message.createdTimestamp).toISOString()}] ${label}: ${message.content}`;
     });
@@ -147,7 +156,7 @@ function buildPrompt(messages: FetchedSummaryMessage[], options: SummarizeOption
     "- topics: the main topics discussed.",
     "- decisions: decisions that were made.",
     "- openQuestions: questions raised but left unresolved.",
-    "- actionItems: concrete tasks or follow-ups, naming the owner (User N) when clear.",
+    "- actionItems: concrete tasks or follow-ups, naming the owner when clear.",
     "- heatedConversations: heated, contentious, or otherwise notable exchanges.",
     "Use short, specific bullet strings. Leave an array empty when nothing fits. Do not invent details.",
     options.capped

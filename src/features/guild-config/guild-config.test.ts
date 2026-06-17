@@ -14,8 +14,15 @@ vi.mock("./repo.js", () => ({
     ensureGuild: vi.fn(async () => undefined),
     setChannelEnabled: vi.fn(async () => undefined),
     getEnabledChannels: vi.fn(async () => []),
+    setSummonRole: vi.fn(async () => undefined),
+    setAnonymize: vi.fn(async () => undefined),
+    setRetentionDays: vi.fn(async () => undefined),
+    getGuildConfig: vi.fn(async () => ({ summonRoleId: null, anonymize: true, retentionDays: 7 })),
+    deleteGuildData: vi.fn(async () => undefined),
   },
 }));
+
+const defaultConfig = { summonRoleId: null, anonymize: true, retentionDays: 7 };
 
 describe("guild config service", () => {
   let repo: GuildConfigRepo;
@@ -25,6 +32,11 @@ describe("guild config service", () => {
       ensureGuild: vi.fn(async () => undefined),
       setChannelEnabled: vi.fn(async () => undefined),
       getEnabledChannels: vi.fn(async () => ["10", "20"]),
+      setSummonRole: vi.fn(async () => undefined),
+      setAnonymize: vi.fn(async () => undefined),
+      setRetentionDays: vi.fn(async () => undefined),
+      getGuildConfig: vi.fn(async () => defaultConfig),
+      deleteGuildData: vi.fn(async () => undefined),
     };
   });
 
@@ -55,6 +67,22 @@ describe("guild config service", () => {
     expect(repo.ensureGuild).toHaveBeenCalledWith("guild-1");
     expect(repo.getEnabledChannels).toHaveBeenCalledWith("guild-1");
   });
+
+  it("delegates privacy and access settings to the repo", async () => {
+    const service = createGuildConfigService(repo);
+
+    await service.setSummonRole("guild-1", "role-7");
+    await service.setSummonRole("guild-1", null);
+    await service.setAnonymize("guild-1", false);
+    await service.setRetentionDays("guild-1", 30);
+    await service.deleteGuildData("guild-1");
+
+    expect(repo.setSummonRole).toHaveBeenNthCalledWith(1, "guild-1", "role-7");
+    expect(repo.setSummonRole).toHaveBeenNthCalledWith(2, "guild-1", null);
+    expect(repo.setAnonymize).toHaveBeenCalledWith("guild-1", false);
+    expect(repo.setRetentionDays).toHaveBeenCalledWith("guild-1", 30);
+    expect(repo.deleteGuildData).toHaveBeenCalledWith("guild-1");
+  });
 });
 
 describe("guild config command", () => {
@@ -65,6 +93,11 @@ describe("guild config command", () => {
       enableChannel: vi.fn(async () => undefined),
       disableChannel: vi.fn(async () => undefined),
       listEnabledChannels: vi.fn(async () => ["10", "20"]),
+      setSummonRole: vi.fn(async () => undefined),
+      setAnonymize: vi.fn(async () => undefined),
+      setRetentionDays: vi.fn(async () => undefined),
+      getGuildConfig: vi.fn(async () => defaultConfig),
+      deleteGuildData: vi.fn(async () => undefined),
     };
   });
 
@@ -139,6 +172,102 @@ describe("guild config command", () => {
       ephemeral: true,
     });
   });
+
+  it("restricts summaries to a configured role", async () => {
+    const { interaction, reply } = createInteraction({
+      group: "access",
+      subcommand: "set-role",
+      role: { id: "role-7" },
+    });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(service.setSummonRole).toHaveBeenCalledWith("guild-1", "role-7");
+    expect(reply).toHaveBeenCalledWith({
+      content: "Only members with <@&role-7> (or Manage Server) can request summaries now.",
+      ephemeral: true,
+    });
+  });
+
+  it("clears the summon role so anyone may summon", async () => {
+    const { interaction, reply } = createInteraction({ group: "access", subcommand: "clear" });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(service.setSummonRole).toHaveBeenCalledWith("guild-1", null);
+    expect(reply).toHaveBeenCalledWith({
+      content: "Anyone can request summaries now.",
+      ephemeral: true,
+    });
+  });
+
+  it("turns anonymization off", async () => {
+    const { interaction, reply } = createInteraction({
+      group: "privacy",
+      subcommand: "anonymize",
+      boolean: false,
+    });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(service.setAnonymize).toHaveBeenCalledWith("guild-1", false);
+    expect(reply).toHaveBeenCalledWith({
+      content: "Summaries will use members' server display names.",
+      ephemeral: true,
+    });
+  });
+
+  it("sets the checkpoint retention window", async () => {
+    const { interaction, reply } = createInteraction({
+      group: "privacy",
+      subcommand: "set-retention",
+      integer: 30,
+    });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(service.setRetentionDays).toHaveBeenCalledWith("guild-1", 30);
+    expect(reply).toHaveBeenCalledWith({
+      content: "Stale catch-up checkpoints will be pruned after 30 day(s).",
+      ephemeral: true,
+    });
+  });
+
+  it("refuses to delete server data without confirmation", async () => {
+    const { interaction, reply } = createInteraction({
+      group: "privacy",
+      subcommand: "delete-data",
+      boolean: false,
+    });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(service.deleteGuildData).not.toHaveBeenCalled();
+    expect(reply).toHaveBeenCalledWith({
+      content:
+        "This permanently deletes all stored config and checkpoints for this server. " +
+        "Re-run with `confirm: True` to proceed.",
+      ephemeral: true,
+    });
+  });
+
+  it("deletes server data when confirmed", async () => {
+    const { interaction, reply } = createInteraction({
+      group: "privacy",
+      subcommand: "delete-data",
+      boolean: true,
+    });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(service.deleteGuildData).toHaveBeenCalledWith("guild-1");
+    expect(reply).toHaveBeenCalledWith({
+      content:
+        "Deleted all stored data for this server (channel config and catch-up checkpoints). " +
+        "No message content was ever stored.",
+      ephemeral: true,
+    });
+  });
 });
 
 type TestChannel = {
@@ -147,10 +276,14 @@ type TestChannel = {
 };
 
 type InteractionArgs = {
-  subcommand: "enable" | "disable" | "list";
+  group?: "channel" | "access" | "privacy";
+  subcommand: string;
   optionChannel?: TestChannel | null;
   currentChannel?: TestChannel | null;
   memberPermissions?: PermissionsBitField;
+  role?: { id: string } | null;
+  boolean?: boolean | null;
+  integer?: number | null;
 };
 
 function createInteraction(args: InteractionArgs) {
@@ -162,9 +295,12 @@ function createInteraction(args: InteractionArgs) {
     memberPermissions:
       args.memberPermissions ?? new PermissionsBitField(PermissionFlagsBits.ManageGuild),
     options: {
-      getSubcommandGroup: () => "channel",
+      getSubcommandGroup: () => args.group ?? "channel",
       getSubcommand: () => args.subcommand,
       getChannel: () => args.optionChannel ?? null,
+      getRole: () => args.role ?? null,
+      getBoolean: () => args.boolean ?? null,
+      getInteger: () => args.integer ?? null,
     },
     channel: args.currentChannel ?? { id: "current-channel", type: ChannelType.GuildText },
     replied: false,

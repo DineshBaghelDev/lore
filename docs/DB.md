@@ -11,7 +11,14 @@
 
 `guilds`
   - `id` (text PK, Discord guild snowflake), `created_at`
-  - Anchor row per server; later slices add retention/anonymize/access columns.
+  - `summon_role_id` (text, nullable, mig 0003) — role allowed to request summaries;
+    NULL means everyone may summon (Manage Server always may).
+  - `anonymize` (bool, default true, mig 0004) — when true, summaries label authors
+    "User N"; when false, prompts use members' server display names.
+  - `retention_days` (int, default 7, mig 0004) — stale `user_checkpoints` are pruned
+    after this many days by the worker's periodic sweep.
+  - Anchor row per server. Settable columns are written via upsert (only the changed
+    column), so other settings keep their values.
   - RLS: enabled, no policies (deny anon/authenticated; service role bypasses).
 
 `channel_configs`

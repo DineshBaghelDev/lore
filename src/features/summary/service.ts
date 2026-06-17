@@ -1,5 +1,6 @@
 import { gemini } from "../../lib/gemini.js";
-import { fetchMessagesSince, type MessageFetchChannel } from "./fetch.js";
+import { memberCanSummon, type Requester } from "../guild-config/access.js";
+import { fetchMessagesSince, isMissingAccessError, type MessageFetchChannel } from "./fetch.js";
 import { summaryRepo, type SummaryRepo } from "./repo.js";
 import {
   summarize as summarizeMessages,
@@ -9,15 +10,18 @@ import {
 
 export type SummaryResult =
   | { status: "ok"; summary: StructuredSummary; messageCount: number; capped: boolean }
+  | { status: "not_allowed" }
   | { status: "not_enabled" }
   | { status: "empty" }
-  | { status: "missing_content"; messageCount: number };
+  | { status: "missing_content"; messageCount: number }
+  | { status: "missing_permissions" };
 
 export type SummarizeInput = {
   guildId: string;
   channelId: string;
   channel: MessageFetchChannel;
   hours: number;
+  requester: Requester;
 };
 
 export interface SummaryService {
@@ -30,6 +34,12 @@ export function createSummaryService(
 ): SummaryService {
   return {
     async summarize(input) {
+      const settings = await repo.getGuildSettings(input.guildId);
+
+      if (!memberCanSummon(settings.summonRoleId, input.requester)) {
+        return { status: "not_allowed" };
+      }
+
       const enabled = await repo.isChannelEnabled(input.guildId, input.channelId);
 
       if (!enabled) {
@@ -37,7 +47,16 @@ export function createSummaryService(
       }
 
       const since = new Date(Date.now() - input.hours * 60 * 60 * 1000);
-      const fetched = await fetchMessagesSince(input.channel, since);
+
+      let fetched;
+      try {
+        fetched = await fetchMessagesSince(input.channel, since);
+      } catch (err) {
+        if (isMissingAccessError(err)) {
+          return { status: "missing_permissions" };
+        }
+        throw err;
+      }
 
       if (fetched.messages.length === 0) {
         return { status: "empty" };
@@ -54,6 +73,7 @@ export function createSummaryService(
         {
           windowLabel: `from the last ${input.hours} hour(s)`,
           capped: fetched.capped,
+          anonymize: settings.anonymize,
         },
         ai,
       );

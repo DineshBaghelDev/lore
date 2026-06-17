@@ -1,4 +1,5 @@
-import { fetchMessagesSince, type MessageFetchChannel } from "../summary/fetch.js";
+import { memberCanSummon, type Requester } from "../guild-config/access.js";
+import { fetchMessagesSince, isMissingAccessError, type MessageFetchChannel } from "../summary/fetch.js";
 import {
   summarize as summarizeMessages,
   type StructuredSummary,
@@ -16,15 +17,18 @@ export type CatchupResult =
       capped: boolean;
       firstCheck: boolean;
     }
+  | { status: "not_allowed" }
   | { status: "not_enabled" }
   | { status: "empty"; firstCheck: boolean }
-  | { status: "missing_content"; messageCount: number };
+  | { status: "missing_content"; messageCount: number }
+  | { status: "missing_permissions" };
 
 export type CatchupInput = {
   guildId: string;
   channelId: string;
   userId: string;
   channel: MessageFetchChannel;
+  requester: Requester;
 };
 
 export interface CatchupService {
@@ -37,6 +41,12 @@ export function createCatchupService(
 ): CatchupService {
   return {
     async catchUp(input) {
+      const settings = await repo.getGuildSettings(input.guildId);
+
+      if (!memberCanSummon(settings.summonRoleId, input.requester)) {
+        return { status: "not_allowed" };
+      }
+
       const enabled = await repo.isChannelEnabled(input.guildId, input.channelId);
 
       if (!enabled) {
@@ -49,7 +59,16 @@ export function createCatchupService(
       const since =
         checkpoint ??
         new Date(requestStartedAt.getTime() - firstCheckLookbackHours * 60 * 60 * 1000);
-      const fetched = await fetchMessagesSince(input.channel, since);
+
+      let fetched;
+      try {
+        fetched = await fetchMessagesSince(input.channel, since);
+      } catch (err) {
+        if (isMissingAccessError(err)) {
+          return { status: "missing_permissions" };
+        }
+        throw err;
+      }
 
       if (fetched.messages.length === 0) {
         await repo.setCheckpoint(
@@ -80,6 +99,7 @@ export function createCatchupService(
             ? `from the last ${firstCheckLookbackHours} hour(s)`
             : `since ${since.toISOString()}`,
           capped: fetched.capped,
+          anonymize: settings.anonymize,
         },
         ai,
       );

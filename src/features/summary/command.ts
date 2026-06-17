@@ -4,6 +4,7 @@ import {
   type ChatInputCommandInteraction,
   type InteractionReplyOptions,
 } from "discord.js";
+import { getRequester } from "../guild-config/access.js";
 import { renderSummary } from "./render.js";
 import { summaryService, type SummaryService } from "./service.js";
 
@@ -29,6 +30,12 @@ export const summaryCommand = new SlashCommandBuilder()
       .setRequired(false)
       .setMinValue(minHours)
       .setMaxValue(maxHours),
+  )
+  .addBooleanOption((option) =>
+    option
+      .setName("visible")
+      .setDescription("Post the summary in the channel for everyone. Defaults to private.")
+      .setRequired(false),
   );
 
 export async function handleSummaryCommand(
@@ -74,6 +81,10 @@ async function handleSummaryCommandInner(
     return;
   }
 
+  const visible = interaction.options.getBoolean("visible", false) ?? false;
+
+  // Always defer ephemerally so the loading state and any error stay private;
+  // a successful summary is posted publicly afterwards when `visible` is set.
   if (!interaction.deferred && !interaction.replied) {
     await interaction.deferReply({ ephemeral: true });
   }
@@ -83,11 +94,28 @@ async function handleSummaryCommandInner(
     channelId: channel.id,
     channel,
     hours,
+    requester: getRequester(interaction),
   });
+
+  if (result.status === "not_allowed") {
+    await replyEphemeral(interaction, {
+      content:
+        "You don't have permission to request summaries in this server. Ask a server manager for access.",
+    });
+    return;
+  }
 
   if (result.status === "not_enabled") {
     await replyEphemeral(interaction, {
       content: "This channel isn't enabled for summaries yet. Ask a server manager to run `/config channel enable` here.",
+    });
+    return;
+  }
+
+  if (result.status === "missing_permissions") {
+    await replyEphemeral(interaction, {
+      content:
+        "I can't read this channel's history. Ask a server manager to grant me View Channel and Read Message History here.",
     });
     return;
   }
@@ -108,9 +136,15 @@ async function handleSummaryCommandInner(
     return;
   }
 
-  await replyEphemeral(interaction, {
-    embeds: [renderSummary(result.summary, { capped: result.capped })],
-  });
+  const embed = renderSummary(result.summary, { capped: result.capped });
+
+  if (visible) {
+    await interaction.followUp({ embeds: [embed], ephemeral: false });
+    await replyEphemeral(interaction, { content: "Posted the summary to the channel." });
+    return;
+  }
+
+  await replyEphemeral(interaction, { embeds: [embed] });
 }
 
 async function replyEphemeral(

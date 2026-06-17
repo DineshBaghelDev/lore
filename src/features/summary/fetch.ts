@@ -1,3 +1,4 @@
+import { DiscordAPIError, RESTJSONErrorCodes } from "discord.js";
 import type { Collection, FetchMessagesOptions, Snowflake } from "discord.js";
 
 export const summaryFetchLimit = 500;
@@ -10,7 +11,10 @@ export type FetchableMessage = {
   author: {
     id: Snowflake;
     bot: boolean;
+    displayName?: string;
+    username?: string;
   };
+  member?: { displayName?: string } | null;
 };
 
 export type MessageFetchChannel = {
@@ -22,6 +26,7 @@ export type MessageFetchChannel = {
 export type FetchedSummaryMessage = {
   id: Snowflake;
   authorId: Snowflake;
+  authorName: string;
   content: string;
   createdTimestamp: number;
 };
@@ -67,6 +72,7 @@ export async function fetchMessagesSince(
         messages.push({
           id: message.id,
           authorId: message.author.id,
+          authorName: resolveAuthorName(message),
           content: message.content,
           createdTimestamp: message.createdTimestamp,
         });
@@ -88,4 +94,27 @@ export async function fetchMessagesSince(
     messages,
     capped: messages.length >= limit && !reachedBoundary,
   };
+}
+
+/** Best available display name for a message author (server nick > global > username > id). */
+function resolveAuthorName(message: FetchableMessage): string {
+  return (
+    message.member?.displayName ??
+    message.author.displayName ??
+    message.author.username ??
+    message.author.id
+  );
+}
+
+/**
+ * True when Discord rejected a fetch because the bot lacks access to the
+ * channel (View Channel / Read Message History), so callers can surface an
+ * actionable hint instead of a generic failure.
+ */
+export function isMissingAccessError(error: unknown): boolean {
+  return (
+    error instanceof DiscordAPIError &&
+    (error.code === RESTJSONErrorCodes.MissingAccess ||
+      error.code === RESTJSONErrorCodes.MissingPermissions)
+  );
 }

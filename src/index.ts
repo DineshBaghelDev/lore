@@ -2,9 +2,12 @@ import "dotenv/config";
 import { Events, type ChatInputCommandInteraction } from "discord.js";
 import { handleCatchupCommand } from "./features/catchup/command.js";
 import { handleGuildConfigCommand } from "./features/guild-config/command.js";
+import { pruneStaleCheckpoints } from "./features/privacy/prune.js";
 import { handleSummaryCommand } from "./features/summary/command.js";
 import { config } from "./lib/config.js";
 import { createDiscordClient } from "./lib/discord.js";
+
+const pruneIntervalMs = 6 * 60 * 60 * 1000;
 
 /**
  * Bot entry point: gateway login + interaction router.
@@ -24,7 +27,20 @@ const commandHandlers = new Map<string, CommandHandler>([
 
 client.once(Events.ClientReady, (c) => {
   console.log(`Logged in as ${c.user.tag}`);
+  void runPrune();
+  setInterval(() => void runPrune(), pruneIntervalMs);
 });
+
+async function runPrune(): Promise<void> {
+  try {
+    const removed = await pruneStaleCheckpoints();
+    if (removed > 0) {
+      console.log(`Pruned ${removed} stale checkpoint(s) past retention.`);
+    }
+  } catch (err) {
+    console.error("Checkpoint prune failed:", err);
+  }
+}
 
 client.on(Events.InteractionCreate, async (interaction) => {
   if (!interaction.isChatInputCommand()) return;

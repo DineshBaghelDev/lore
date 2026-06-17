@@ -4,6 +4,7 @@ import {
   type ChatInputCommandInteraction,
   type InteractionReplyOptions,
 } from "discord.js";
+import { getRequester } from "../guild-config/access.js";
 import { renderSummary } from "../summary/render.js";
 import { catchupService, type CatchupService } from "./service.js";
 
@@ -17,7 +18,13 @@ const allowedChannelTypes = new Set<ChannelType>([
 export const catchupCommand = new SlashCommandBuilder()
   .setName("what-did-i-miss")
   .setDescription("Catch up on this channel since your last check.")
-  .setDMPermission(false);
+  .setDMPermission(false)
+  .addBooleanOption((option) =>
+    option
+      .setName("visible")
+      .setDescription("Post the summary in the channel for everyone. Defaults to private.")
+      .setRequired(false),
+  );
 
 export async function handleCatchupCommand(
   interaction: ChatInputCommandInteraction,
@@ -53,6 +60,10 @@ async function handleCatchupCommandInner(
     return;
   }
 
+  const visible = interaction.options.getBoolean("visible", false) ?? false;
+
+  // Always defer ephemerally so the loading state and any error stay private;
+  // a successful summary is posted publicly afterwards when `visible` is set.
   if (!interaction.deferred && !interaction.replied) {
     await interaction.deferReply({ ephemeral: true });
   }
@@ -62,11 +73,28 @@ async function handleCatchupCommandInner(
     channelId: channel.id,
     userId: interaction.user.id,
     channel,
+    requester: getRequester(interaction),
   });
+
+  if (result.status === "not_allowed") {
+    await replyEphemeral(interaction, {
+      content:
+        "You don't have permission to request summaries in this server. Ask a server manager for access.",
+    });
+    return;
+  }
 
   if (result.status === "not_enabled") {
     await replyEphemeral(interaction, {
       content: "This channel isn't enabled for summaries yet. Ask a server manager to run `/config channel enable` here.",
+    });
+    return;
+  }
+
+  if (result.status === "missing_permissions") {
+    await replyEphemeral(interaction, {
+      content:
+        "I can't read this channel's history. Ask a server manager to grant me View Channel and Read Message History here.",
     });
     return;
   }
@@ -89,9 +117,15 @@ async function handleCatchupCommandInner(
     return;
   }
 
-  await replyEphemeral(interaction, {
-    embeds: [renderSummary(result.summary, { capped: result.capped, firstCheck: result.firstCheck })],
-  });
+  const embed = renderSummary(result.summary, { capped: result.capped, firstCheck: result.firstCheck });
+
+  if (visible) {
+    await interaction.followUp({ embeds: [embed], ephemeral: false });
+    await replyEphemeral(interaction, { content: "Posted the summary to the channel." });
+    return;
+  }
+
+  await replyEphemeral(interaction, { embeds: [embed] });
 }
 
 async function replyEphemeral(

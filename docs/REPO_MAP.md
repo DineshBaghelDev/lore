@@ -13,6 +13,11 @@
 
 ## Where features live
 - `src/features/<name>/` holds `command.ts`, `service.ts`, `repo.ts`, and `<name>.test.ts`.
+- `src/features/guild-config/access.ts` - shared summon gate (`memberCanSummon`,
+  `getRequester`) + `GuildSettings`, used by the summary and catch-up slices.
+- `src/features/privacy/prune.ts` - retention sweep (`pruneStaleCheckpoints`); no
+  command of its own, scheduled from `src/index.ts`. Privacy admin commands live in
+  the `/config privacy` group inside `guild-config`.
 
 ## Entry points
 - `src/index.ts` - Railway worker entry: Discord gateway login and interaction dispatch.

@@ -1,9 +1,17 @@
-import { Collection, type Snowflake } from "discord.js";
+import {
+  ChannelType,
+  Collection,
+  DiscordAPIError,
+  RESTJSONErrorCodes,
+  type ChatInputCommandInteraction,
+  type Snowflake,
+} from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { handleSummaryCommand } from "./command.js";
 import { fetchMessagesSince, type FetchableMessage, type MessageFetchChannel } from "./fetch.js";
 import { renderSummary } from "./render.js";
 import type { SummaryRepo } from "./repo.js";
-import { createSummaryService } from "./service.js";
+import { createSummaryService, type SummaryService } from "./service.js";
 import { summarize, type StructuredSummary, type SummaryAiClient } from "./summarize.js";
 
 const sampleSummary: StructuredSummary = {
@@ -29,8 +37,11 @@ vi.mock("../../lib/gemini.js", () => ({
 vi.mock("./repo.js", () => ({
   summaryRepo: {
     isChannelEnabled: vi.fn(async () => true),
+    getGuildSettings: vi.fn(async () => ({ summonRoleId: null, anonymize: true })),
   },
 }));
+
+const anyoneRequester = { roleIds: [], hasManageGuild: false };
 
 describe("summary service", () => {
   let repo: SummaryRepo;
@@ -42,6 +53,7 @@ describe("summary service", () => {
 
     repo = {
       isChannelEnabled: vi.fn(async () => true),
+      getGuildSettings: vi.fn(async () => ({ summonRoleId: null, anonymize: true })),
     };
     ai = {
       models: {
@@ -63,7 +75,13 @@ describe("summary service", () => {
     const service = createSummaryService(repo, ai);
 
     await expect(
-      service.summarize({ guildId: "guild-1", channelId: "channel-1", channel, hours: 2 }),
+      service.summarize({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        channel,
+        hours: 2,
+        requester: anyoneRequester,
+      }),
     ).resolves.toEqual({
       status: "ok",
       summary: sampleSummary,
@@ -92,7 +110,13 @@ describe("summary service", () => {
     const service = createSummaryService(repo, ai);
 
     await expect(
-      service.summarize({ guildId: "guild-1", channelId: "channel-1", channel, hours: 24 }),
+      service.summarize({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        channel,
+        hours: 24,
+        requester: anyoneRequester,
+      }),
     ).resolves.toEqual({ status: "not_enabled" });
 
     expect(channel.messages.fetch).not.toHaveBeenCalled();
@@ -106,7 +130,13 @@ describe("summary service", () => {
     const service = createSummaryService(repo, ai);
 
     await expect(
-      service.summarize({ guildId: "guild-1", channelId: "channel-1", channel, hours: 1 }),
+      service.summarize({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        channel,
+        hours: 1,
+        requester: anyoneRequester,
+      }),
     ).resolves.toEqual({ status: "empty" });
 
     expect(ai.models.generateContent).not.toHaveBeenCalled();
@@ -120,8 +150,81 @@ describe("summary service", () => {
     const service = createSummaryService(repo, ai);
 
     await expect(
-      service.summarize({ guildId: "guild-1", channelId: "channel-1", channel, hours: 24 }),
+      service.summarize({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        channel,
+        hours: 24,
+        requester: anyoneRequester,
+      }),
     ).resolves.toEqual({ status: "missing_content", messageCount: 2 });
+
+    expect(ai.models.generateContent).not.toHaveBeenCalled();
+  });
+
+  it("returns not_allowed when the requester lacks the summon role", async () => {
+    repo.getGuildSettings = vi.fn(async () => ({ summonRoleId: "role-1", anonymize: true }));
+    const channel = createChannel([message("1", "Hi", "2026-06-17T11:30:00.000Z", "user-1")]);
+    const service = createSummaryService(repo, ai);
+
+    await expect(
+      service.summarize({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        channel,
+        hours: 24,
+        requester: { roleIds: ["role-other"], hasManageGuild: false },
+      }),
+    ).resolves.toEqual({ status: "not_allowed" });
+
+    expect(repo.isChannelEnabled).not.toHaveBeenCalled();
+    expect(channel.messages.fetch).not.toHaveBeenCalled();
+    expect(ai.models.generateContent).not.toHaveBeenCalled();
+  });
+
+  it("allows a member holding the configured summon role", async () => {
+    repo.getGuildSettings = vi.fn(async () => ({ summonRoleId: "role-1", anonymize: true }));
+    const channel = createChannel([message("1", "Hi", "2026-06-17T11:30:00.000Z", "user-1")]);
+    const service = createSummaryService(repo, ai);
+
+    await expect(
+      service.summarize({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        channel,
+        hours: 24,
+        requester: { roleIds: ["role-1"], hasManageGuild: false },
+      }),
+    ).resolves.toMatchObject({ status: "ok" });
+  });
+
+  it("returns missing_permissions when Discord denies the history fetch", async () => {
+    const denied = new DiscordAPIError(
+      { code: RESTJSONErrorCodes.MissingAccess, message: "Missing Access" },
+      RESTJSONErrorCodes.MissingAccess,
+      403,
+      "GET",
+      "/channels/channel-1/messages",
+      {},
+    );
+    const channel: MessageFetchChannel = {
+      messages: {
+        fetch: vi.fn(async () => {
+          throw denied;
+        }),
+      },
+    };
+    const service = createSummaryService(repo, ai);
+
+    await expect(
+      service.summarize({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        channel,
+        hours: 24,
+        requester: anyoneRequester,
+      }),
+    ).resolves.toEqual({ status: "missing_permissions" });
 
     expect(ai.models.generateContent).not.toHaveBeenCalled();
   });
@@ -151,6 +254,7 @@ describe("summarize", () => {
   const inputMessage = {
     id: "1",
     authorId: "user-1",
+    authorName: "Ada",
     content: "Shipping Friday",
     createdTimestamp: new Date("2026-06-17T11:00:00.000Z").getTime(),
   };
@@ -216,6 +320,33 @@ describe("summarize", () => {
       summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai),
     ).rejects.toThrow(/not valid JSON/);
   });
+
+  it("anonymizes authors as User N by default", async () => {
+    const ai = aiReturning(sampleSummaryJson);
+
+    await summarize([inputMessage], { windowLabel: "from the last 1 hour(s)", capped: false }, ai);
+
+    expect(ai.models.generateContent).toHaveBeenCalledWith(
+      expect.objectContaining({ contents: expect.stringContaining("User 1: Shipping Friday") }),
+    );
+    expect(ai.models.generateContent).toHaveBeenCalledWith(
+      expect.objectContaining({ contents: expect.not.stringContaining("Ada") }),
+    );
+  });
+
+  it("uses real display names when anonymization is off", async () => {
+    const ai = aiReturning(sampleSummaryJson);
+
+    await summarize(
+      [inputMessage],
+      { windowLabel: "from the last 1 hour(s)", capped: false, anonymize: false },
+      ai,
+    );
+
+    expect(ai.models.generateContent).toHaveBeenCalledWith(
+      expect.objectContaining({ contents: expect.stringContaining("Ada: Shipping Friday") }),
+    );
+  });
 });
 
 describe("renderSummary", () => {
@@ -271,6 +402,86 @@ describe("renderSummary", () => {
     expect(embed.toJSON().footer?.text).toContain("trimmed");
   });
 });
+
+describe("summary command", () => {
+  let service: SummaryService;
+
+  beforeEach(() => {
+    service = {
+      summarize: vi.fn(async () => ({
+        status: "ok" as const,
+        summary: sampleSummary,
+        messageCount: 3,
+        capped: false,
+      })),
+    };
+  });
+
+  it("posts the summary publicly and confirms privately when visible is set", async () => {
+    const { interaction, followUp, editReply } = createCommandInteraction({ visible: true });
+
+    await handleSummaryCommand(interaction, service);
+
+    expect(followUp).toHaveBeenCalledWith(expect.objectContaining({ ephemeral: false }));
+    expect(editReply).toHaveBeenCalledWith(
+      expect.objectContaining({ content: "Posted the summary to the channel." }),
+    );
+  });
+
+  it("keeps the summary private by default", async () => {
+    const { interaction, followUp, editReply } = createCommandInteraction({ visible: false });
+
+    await handleSummaryCommand(interaction, service);
+
+    expect(followUp).not.toHaveBeenCalled();
+    const reply = editReply.mock.calls[0]?.[0] as unknown as { embeds?: unknown[] };
+    expect(reply.embeds).toHaveLength(1);
+  });
+
+  it("explains when the requester is not allowed to summon", async () => {
+    service.summarize = vi.fn(async () => ({ status: "not_allowed" as const }));
+    const { interaction, editReply } = createCommandInteraction({ visible: false });
+
+    await handleSummaryCommand(interaction, service);
+
+    expect(editReply).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringContaining("don't have permission") }),
+    );
+  });
+});
+
+function createCommandInteraction(args: { visible: boolean }) {
+  const reply = vi.fn(async (_options?: unknown) => undefined);
+  const editReply = vi.fn(async (_options?: unknown) => undefined);
+  const followUp = vi.fn(async (_options?: unknown) => undefined);
+  const deferReply = vi.fn(async function defer(this: { deferred: boolean }) {
+    this.deferred = true;
+  });
+  const interaction = {
+    inGuild: () => true,
+    guildId: "guild-1",
+    user: { id: "user-9" },
+    channel: { id: "channel-1", type: ChannelType.GuildText },
+    options: {
+      getInteger: () => null,
+      getBoolean: () => args.visible,
+    },
+    replied: false,
+    deferred: false,
+    reply,
+    editReply,
+    followUp,
+    deferReply,
+  };
+
+  return {
+    interaction: interaction as unknown as ChatInputCommandInteraction,
+    reply,
+    editReply,
+    followUp,
+    deferReply,
+  };
+}
 
 function createChannel(messages: FetchableMessage[]): MessageFetchChannel {
   const sorted = messages.slice().sort((a, b) => Number(BigInt(b.id) - BigInt(a.id)));

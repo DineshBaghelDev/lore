@@ -7,13 +7,13 @@
 > review-diff once all its sub-todos are checked.
 
 # Backlog
-- [ ] Private/ephemeral delivery of summaries to the requester
-- [ ] Access control (admin-configurable who can summon) + graceful permission-failure handling
-- [ ] Privacy controls (configurable retention default 7d, anonymize toggle, delete-server-data)
 
 # In Progress
 
 # Done
+- [x] Privacy controls (configurable retention default 7d, anonymize toggle, delete-server-data)
+- [x] Access control (admin-configurable summon role) + graceful permission-failure handling
+- [x] Private/ephemeral delivery of summaries (+ opt-in `visible` flag to post publicly)
 - [x] Structured summary generation via Gemini (updates, topics, decisions, open questions, action items, heated convos)
 - [x] Bot skeleton & deploy (discord.js gateway, slash-command registration, Supabase + Gemini clients, Railway worker, env config)
 - [x] On-demand `/summary` with time range (default last 24h, `hours` 1-168)
