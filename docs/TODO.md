@@ -11,9 +11,11 @@
 # In Progress
 
 # Done
+- [x] `/help` command listing every command and what it does
+- [x] Public-by-default delivery of summaries (`visible` flag defaults to True; set False for a private summary)
 - [x] Privacy controls (configurable retention default 7d, anonymize toggle, delete-server-data)
 - [x] Access control (admin-configurable summon role) + graceful permission-failure handling
-- [x] Private/ephemeral delivery of summaries (+ opt-in `visible` flag to post publicly)
+- [x] Ephemeral loading/errors + `visible` flag controlling public vs. private summary delivery
 - [x] Structured summary generation via Gemini (updates, topics, decisions, open questions, action items, heated convos)
 - [x] Bot skeleton & deploy (discord.js gateway, slash-command registration, Supabase + Gemini clients, Railway worker, env config)
 - [x] On-demand `/summary` with time range (default last 24h, `hours` 1-168)

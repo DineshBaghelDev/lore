@@ -2,6 +2,7 @@ import "dotenv/config";
 import { Events, type ChatInputCommandInteraction } from "discord.js";
 import { handleCatchupCommand } from "./features/catchup/command.js";
 import { handleGuildConfigCommand } from "./features/guild-config/command.js";
+import { handleHelpCommand } from "./features/help/command.js";
 import { pruneStaleCheckpoints } from "./features/privacy/prune.js";
 import { handleSummaryCommand } from "./features/summary/command.js";
 import { config } from "./lib/config.js";
@@ -23,6 +24,7 @@ const commandHandlers = new Map<string, CommandHandler>([
   ["config", handleGuildConfigCommand],
   ["summary", handleSummaryCommand],
   ["what-did-i-miss", handleCatchupCommand],
+  ["help", handleHelpCommand],
 ]);
 
 client.once(Events.ClientReady, (c) => {

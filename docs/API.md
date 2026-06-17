@@ -10,6 +10,10 @@
 
 ## Slash commands
 
+`/help` (guild-only, ephemeral)
+  -> embed listing every command and what it does (summary, what-did-i-miss,
+     config groups, help). Static; no service or DB access.
+
 `/config channel enable [channel?: GuildText|Thread]` (perms: Manage Server, guild-only, ephemeral)
   -> `<#id> enabled for summaries.` | error
 
@@ -50,9 +54,10 @@
    | not-enabled hint (channel not in allow-list)
    | not-allowed hint (caller lacks the configured summon role)
    | missing-permissions hint (bot can't read channel history) | ephemeral error
-  - Loading state and all errors are ephemeral. With `visible: True` a successful
-    summary is posted publicly in-channel and the caller gets an ephemeral confirm;
-    otherwise the embed is ephemeral (default).
+  - Loading state and all errors are ephemeral. A successful summary is posted
+    publicly in-channel by default (the ephemeral placeholder is deleted, leaving
+    only the public embed); with `visible: False` the embed is ephemeral and only
+    the caller sees it.
   - Fetches message content live (newest-first, stop at boundary or 500-msg cap);
     bot/webhook messages are excluded. Content is transient, never persisted.
 

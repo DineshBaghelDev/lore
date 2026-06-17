@@ -22,7 +22,7 @@ export const catchupCommand = new SlashCommandBuilder()
   .addBooleanOption((option) =>
     option
       .setName("visible")
-      .setDescription("Post the summary in the channel for everyone. Defaults to private.")
+      .setDescription("Post in the channel for everyone (default). Set False to keep it private to you.")
       .setRequired(false),
   );
 
@@ -60,7 +60,7 @@ async function handleCatchupCommandInner(
     return;
   }
 
-  const visible = interaction.options.getBoolean("visible", false) ?? false;
+  const visible = interaction.options.getBoolean("visible", false) ?? true;
 
   // Always defer ephemerally so the loading state and any error stay private;
   // a successful summary is posted publicly afterwards when `visible` is set.
@@ -120,8 +120,10 @@ async function handleCatchupCommandInner(
   const embed = renderSummary(result.summary, { capped: result.capped, firstCheck: result.firstCheck });
 
   if (visible) {
+    // Post the summary publicly, then drop the ephemeral "thinking" placeholder
+    // so the only thing left is the public embed (no private "only you" confirm).
     await interaction.followUp({ embeds: [embed], ephemeral: false });
-    await replyEphemeral(interaction, { content: "Posted the summary to the channel." });
+    await interaction.deleteReply();
     return;
   }
 

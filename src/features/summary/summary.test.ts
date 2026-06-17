@@ -417,15 +417,13 @@ describe("summary command", () => {
     };
   });
 
-  it("posts the summary publicly and confirms privately when visible is set", async () => {
-    const { interaction, followUp, editReply } = createCommandInteraction({ visible: true });
+  it("posts the summary publicly and clears the ephemeral placeholder when visible is set", async () => {
+    const { interaction, followUp, deleteReply } = createCommandInteraction({ visible: true });
 
     await handleSummaryCommand(interaction, service);
 
     expect(followUp).toHaveBeenCalledWith(expect.objectContaining({ ephemeral: false }));
-    expect(editReply).toHaveBeenCalledWith(
-      expect.objectContaining({ content: "Posted the summary to the channel." }),
-    );
+    expect(deleteReply).toHaveBeenCalled();
   });
 
   it("keeps the summary private by default", async () => {
@@ -454,6 +452,7 @@ function createCommandInteraction(args: { visible: boolean }) {
   const reply = vi.fn(async (_options?: unknown) => undefined);
   const editReply = vi.fn(async (_options?: unknown) => undefined);
   const followUp = vi.fn(async (_options?: unknown) => undefined);
+  const deleteReply = vi.fn(async (_options?: unknown) => undefined);
   const deferReply = vi.fn(async function defer(this: { deferred: boolean }) {
     this.deferred = true;
   });
@@ -471,6 +470,7 @@ function createCommandInteraction(args: { visible: boolean }) {
     reply,
     editReply,
     followUp,
+    deleteReply,
     deferReply,
   };
 
@@ -479,6 +479,7 @@ function createCommandInteraction(args: { visible: boolean }) {
     reply,
     editReply,
     followUp,
+    deleteReply,
     deferReply,
   };
 }
