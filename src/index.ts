@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { Events, type ChatInputCommandInteraction } from "discord.js";
+import { handleCatchupCommand } from "./features/catchup/command.js";
 import { handleGuildConfigCommand } from "./features/guild-config/command.js";
 import { handleSummaryCommand } from "./features/summary/command.js";
 import { config } from "./lib/config.js";
@@ -18,6 +19,7 @@ type CommandHandler = (interaction: ChatInputCommandInteraction) => Promise<void
 const commandHandlers = new Map<string, CommandHandler>([
   ["config", handleGuildConfigCommand],
   ["summary", handleSummaryCommand],
+  ["what-did-i-miss", handleCatchupCommand],
 ]);
 
 client.once(Events.ClientReady, (c) => {

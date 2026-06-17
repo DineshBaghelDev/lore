@@ -7,8 +7,6 @@
 > review-diff once all its sub-todos are checked.
 
 # Backlog
-- [x] Bot skeleton & deploy (discord.js gateway, slash-command registration, Supabase + Gemini clients, Railway worker, env config)
-- [ ] `/what-did-i-miss` since-last-check using user checkpoints
 - [ ] Structured summary generation via Gemini (updates, topics, decisions, open questions, action items, heated convos)
 - [ ] Private/ephemeral delivery of summaries to the requester
 - [ ] Access control (admin-configurable who can summon) + graceful permission-failure handling
@@ -17,5 +15,7 @@
 # In Progress
 
 # Done
+- [x] Bot skeleton & deploy (discord.js gateway, slash-command registration, Supabase + Gemini clients, Railway worker, env config)
 - [x] On-demand `/summary` with time range (default last 24h, `hours` 1-168)
 - [x] Per-channel enable/disable + guild config (admin commands)
+- [x] `/what-did-i-miss` since-last-check using user checkpoints

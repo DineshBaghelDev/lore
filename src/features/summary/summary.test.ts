@@ -2,7 +2,8 @@ import { Collection, type Snowflake } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchMessagesSince, type FetchableMessage, type MessageFetchChannel } from "./fetch.js";
 import type { SummaryRepo } from "./repo.js";
-import { createSummaryService, type SummaryAiClient } from "./service.js";
+import { createSummaryService } from "./service.js";
+import type { SummaryAiClient } from "./summarize.js";
 
 vi.mock("../../lib/gemini.js", () => ({
   gemini: {

@@ -28,6 +28,16 @@
     bot/webhook messages are excluded. Content is transient, never persisted.
     Structured/embed output deferred to a later slice.
 
+`/what-did-i-miss` (guild-only, ephemeral, no options)
+  -> plain-text summary of the current channel since the caller's last check
+   | first-check note + last-24h summary when no prior checkpoint exists
+   | `You're all caught up - nothing new since your last check.` (empty)
+   | Message Content intent hint | not-enabled hint | ephemeral error
+  - Per-user checkpoint keyed (guild, channel, user). Reuses the live fetch path
+    (newest-first, 500-msg cap, bots excluded; content transient). Advances the
+    caller's checkpoint to request-start time on success (ok/empty/missing_content),
+    never on error.
+
 ## Service boundaries
 
 `guild-config/service.ts`
@@ -40,3 +50,13 @@
     where `SummaryResult` = `{ status: "ok"; text; messageCount; capped }`
     | `{ status: "not_enabled" }` | `{ status: "empty" }`
     | `{ status: "missing_content"; messageCount }`. Real errors throw (caught in command).
+  - Prompt/Gemini call shared via `summary/summarize.ts` -> `summarize(messages, { windowLabel, capped })`.
+
+`catchup/service.ts`
+  - `catchUp({ guildId, channelId, userId, channel }): Promise<CatchupResult>`
+    where `CatchupResult` = `{ status: "ok"; text; messageCount; capped; firstCheck }`
+    | `{ status: "not_enabled" }` | `{ status: "empty"; firstCheck }`
+    | `{ status: "missing_content"; messageCount }`. Real errors throw (caught in command).
+  - `catchup/repo.ts`: `getCheckpoint(guildId, channelId, userId): Promise<Date|null>`,
+    `setCheckpoint(guildId, channelId, userId, at: Date): Promise<void>`,
+    `isChannelEnabled(guildId, channelId): Promise<boolean>`.
