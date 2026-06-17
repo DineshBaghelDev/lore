@@ -17,6 +17,8 @@ const minRetentionDays = 1;
 const maxRetentionDays = 90;
 const minSummaryMaxHours = 1;
 const maxSummaryMaxHours = 168;
+const minCommandUseLimit = 0;
+const maxCommandUseLimit = 1000;
 
 const allowedChannelTypes = new Set<ChannelType>([
   ChannelType.GuildText,
@@ -197,6 +199,27 @@ export const guildConfigCommand = new SlashCommandBuilder()
       .addSubcommand((subcommand) =>
         subcommand.setName("show").setDescription("Show the current summary lookback limit."),
       ),
+  )
+  .addSubcommandGroup((group) =>
+    group
+      .setName("usage")
+      .setDescription("Control per-user summary and catch-up usage limits.")
+      .addSubcommand((subcommand) =>
+        subcommand
+          .setName("set-limit")
+          .setDescription("Set the combined per-user summary and catch-up use limit.")
+          .addIntegerOption((option) =>
+            option
+              .setName("uses")
+              .setDescription(`Allowed uses per user (${minCommandUseLimit}-${maxCommandUseLimit}; 0 disables).`)
+              .setRequired(true)
+              .setMinValue(minCommandUseLimit)
+              .setMaxValue(maxCommandUseLimit),
+          ),
+      )
+      .addSubcommand((subcommand) =>
+        subcommand.setName("show").setDescription("Show the current per-user usage limit."),
+      ),
   );
 
 export async function handleGuildConfigCommand(
@@ -250,6 +273,11 @@ async function handleGuildConfigCommandInner(
 
   if (group === "summary") {
     await handleSummaryGroup(interaction, service);
+    return;
+  }
+
+  if (group === "usage") {
+    await handleUsageGroup(interaction, service);
     return;
   }
 
@@ -484,6 +512,41 @@ async function handleSummaryGroup(
 
   await replyEphemeral(interaction, {
     content: "Unknown summary command.",
+  });
+}
+
+async function handleUsageGroup(
+  interaction: ChatInputCommandInteraction,
+  service: GuildConfigService,
+): Promise<void> {
+  const guildId = interaction.guildId as string;
+  const subcommand = interaction.options.getSubcommand();
+
+  if (subcommand === "set-limit") {
+    const uses = interaction.options.getInteger("uses", true);
+    await service.setCommandUseLimit(guildId, uses);
+    await replyEphemeral(interaction, {
+      content:
+        uses === 0
+          ? "Per-user summary and catch-up usage limits are disabled."
+          : `Each member can now use /lore summary or /lore catch-up ${uses} time(s) total.`,
+    });
+    return;
+  }
+
+  if (subcommand === "show") {
+    const cfg = await service.getGuildConfig(guildId);
+    await replyEphemeral(interaction, {
+      content:
+        cfg.commandUseLimit === 0
+          ? "Per-user summary and catch-up usage limits are disabled."
+          : `Each member can use /lore summary or /lore catch-up ${cfg.commandUseLimit} time(s) total.`,
+    });
+    return;
+  }
+
+  await replyEphemeral(interaction, {
+    content: "Unknown usage command.",
   });
 }
 

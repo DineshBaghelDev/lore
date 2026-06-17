@@ -22,6 +22,9 @@
   - `summary_max_hours` (int, default 24, mig 0007) — maximum `/lore summary`
     lookback window a requester may ask for in this guild. App validation allows 1-168
     hours; database check constraint also caps it to that range.
+  - `command_use_limit` (int, default 3, mig 0008) - combined per-user
+    accepted-use limit for `/lore summary` + `/lore catch-up` in this guild. `0`
+    means unlimited. App validation allows 0-1000; database check caps it to that range.
   - Anchor row per server. Settable columns are written via upsert (only the changed
     column), so other settings keep their values.
   - RLS: enabled, no policies (deny anon/authenticated; service role bypasses).
@@ -51,3 +54,19 @@
   - No extra index: PK serves the point read by (guild, channel, user).
   - `updated_at` set by repo on each write (no trigger).
   - RLS: enabled, no policies (deny anon/authenticated; service role bypasses).
+
+`user_command_uses` (mig 0008)
+  - `guild_id` (text FK to `guilds.id`, on delete cascade), `user_id` (text),
+    `used_count` (int, default 0), `created_at`, `updated_at`
+  - PK (`guild_id`, `user_id`). Counts accepted `/lore summary` and `/lore catch-up`
+    requests together for a member in a guild. No message content is stored.
+  - No extra index: PK serves the atomic consume function's point read/write by
+    (guild, user).
+  - RLS: enabled, no policies (deny anon/authenticated; service role bypasses).
+
+## Functions
+
+`consume_user_command_use(guild_id text, user_id text)` (mig 0008)
+  - Atomically reads `guilds.command_use_limit`, returns unlimited when the limit is
+    0, otherwise inserts/increments `user_command_uses.used_count` only if the user
+    is still below the limit.

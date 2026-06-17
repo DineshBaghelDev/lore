@@ -1,5 +1,6 @@
 import { memberCanSummon, type Requester } from "../guild-config/access.js";
 import { fetchMessagesSince, isMissingAccessError, type MessageFetchChannel } from "../summary/fetch.js";
+import { usageLimitService, type UsageLimitService } from "../usage-limit/service.js";
 import {
   summarize as summarizeMessages,
   SummaryAiUnavailableError,
@@ -19,6 +20,7 @@ export type CatchupResult =
     }
   | { status: "not_allowed" }
   | { status: "not_enabled" }
+  | { status: "usage_exhausted"; limit: number; used: number }
   | { status: "empty"; firstCheck: boolean }
   | { status: "missing_content"; messageCount: number }
   | { status: "missing_permissions" }
@@ -39,6 +41,7 @@ export interface CatchupService {
 export function createCatchupService(
   repo: CatchupRepo = catchupRepo,
   ai?: SummaryAiClient,
+  usage: UsageLimitService = usageLimitService,
 ): CatchupService {
   return {
     async catchUp(input) {
@@ -52,6 +55,16 @@ export function createCatchupService(
 
       if (!enabled) {
         return { status: "not_enabled" };
+      }
+
+      const usageResult = await usage.consumeCommandUse(input.guildId, input.userId);
+
+      if (usageResult.status === "exhausted") {
+        return {
+          status: "usage_exhausted",
+          limit: usageResult.limit,
+          used: usageResult.used,
+        };
       }
 
       const requestStartedAt = new Date();

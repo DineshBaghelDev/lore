@@ -23,12 +23,18 @@ vi.mock("./repo.js", () => ({
     setAnonymize: vi.fn(async () => undefined),
     setRetentionDays: vi.fn(async () => undefined),
     setSummaryMaxHours: vi.fn(async () => undefined),
-    getGuildConfig: vi.fn(async () => ({ anonymize: true, retentionDays: 7, summaryMaxHours: 24 })),
+    setCommandUseLimit: vi.fn(async () => undefined),
+    getGuildConfig: vi.fn(async () => ({
+      anonymize: true,
+      retentionDays: 7,
+      summaryMaxHours: 24,
+      commandUseLimit: 3,
+    })),
     deleteGuildData: vi.fn(async () => undefined),
   },
 }));
 
-const defaultConfig = { anonymize: true, retentionDays: 7, summaryMaxHours: 24 };
+const defaultConfig = { anonymize: true, retentionDays: 7, summaryMaxHours: 24, commandUseLimit: 3 };
 
 describe("guild config service", () => {
   let repo: GuildConfigRepo;
@@ -46,6 +52,7 @@ describe("guild config service", () => {
       setAnonymize: vi.fn(async () => undefined),
       setRetentionDays: vi.fn(async () => undefined),
       setSummaryMaxHours: vi.fn(async () => undefined),
+      setCommandUseLimit: vi.fn(async () => undefined),
       getGuildConfig: vi.fn(async () => defaultConfig),
       deleteGuildData: vi.fn(async () => undefined),
     };
@@ -123,11 +130,13 @@ describe("guild config service", () => {
     await service.setAnonymize("guild-1", false);
     await service.setRetentionDays("guild-1", 30);
     await service.setSummaryMaxHours("guild-1", 12);
+    await service.setCommandUseLimit("guild-1", 3);
     await service.deleteGuildData("guild-1");
 
     expect(repo.setAnonymize).toHaveBeenCalledWith("guild-1", false);
     expect(repo.setRetentionDays).toHaveBeenCalledWith("guild-1", 30);
     expect(repo.setSummaryMaxHours).toHaveBeenCalledWith("guild-1", 12);
+    expect(repo.setCommandUseLimit).toHaveBeenCalledWith("guild-1", 3);
     expect(repo.deleteGuildData).toHaveBeenCalledWith("guild-1");
   });
 });
@@ -150,6 +159,7 @@ describe("guild config command", () => {
       setAnonymize: vi.fn(async () => undefined),
       setRetentionDays: vi.fn(async () => undefined),
       setSummaryMaxHours: vi.fn(async () => undefined),
+      setCommandUseLimit: vi.fn(async () => undefined),
       getGuildConfig: vi.fn(async () => defaultConfig),
       deleteGuildData: vi.fn(async () => undefined),
     };
@@ -410,6 +420,7 @@ describe("guild config command", () => {
       anonymize: true,
       retentionDays: 7,
       summaryMaxHours: 12,
+      commandUseLimit: 3,
     }));
     const { interaction, reply } = createInteraction({
       group: "summary",
@@ -420,6 +431,53 @@ describe("guild config command", () => {
 
     expect(reply).toHaveBeenCalledWith({
       content: "/lore summary can look back up to 12 hour(s).",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it("sets the command usage limit", async () => {
+    const { interaction, reply } = createInteraction({
+      group: "usage",
+      subcommand: "set-limit",
+      integer: 3,
+    });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(service.setCommandUseLimit).toHaveBeenCalledWith("guild-1", 3);
+    expect(reply).toHaveBeenCalledWith({
+      content: "Each member can now use /lore summary or /lore catch-up 3 time(s) total.",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it("allows disabling the command usage limit", async () => {
+    const { interaction, reply } = createInteraction({
+      group: "usage",
+      subcommand: "set-limit",
+      integer: 0,
+    });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(service.setCommandUseLimit).toHaveBeenCalledWith("guild-1", 0);
+    expect(reply).toHaveBeenCalledWith({
+      content: "Per-user summary and catch-up usage limits are disabled.",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it("shows the command usage limit", async () => {
+    service.getGuildConfig = vi.fn(async () => defaultConfig);
+    const { interaction, reply } = createInteraction({
+      group: "usage",
+      subcommand: "show",
+    });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(reply).toHaveBeenCalledWith({
+      content: "Each member can use /lore summary or /lore catch-up 3 time(s) total.",
       flags: MessageFlags.Ephemeral,
     });
   });
@@ -467,7 +525,7 @@ type TestChannel = {
 };
 
 type InteractionArgs = {
-  group?: "channel" | "access" | "privacy" | "summary";
+  group?: "channel" | "access" | "privacy" | "summary" | "usage";
   subcommand: string;
   optionChannel?: TestChannel | null;
   currentChannel?: TestChannel | null;

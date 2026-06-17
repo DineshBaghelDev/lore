@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleCatchupCommand } from "./command.js";
 import type { CatchupRepo } from "./repo.js";
 import { createCatchupService, type CatchupService } from "./service.js";
+import type { UsageLimitService } from "../usage-limit/service.js";
 import type { FetchableMessage, MessageFetchChannel } from "../summary/fetch.js";
 import type { StructuredSummary, SummaryAiClient } from "../summary/summarize.js";
 
@@ -47,11 +48,18 @@ vi.mock("./repo.js", () => ({
   },
 }));
 
+vi.mock("../usage-limit/service.js", () => ({
+  usageLimitService: {
+    consumeCommandUse: vi.fn(async () => ({ status: "unlimited" })),
+  },
+}));
+
 const anyoneRequester = { userId: "user-self", roleIds: [], hasManageGuild: false };
 
 describe("catch-up service", () => {
   let repo: CatchupRepo;
   let ai: SummaryAiClient;
+  let usage: UsageLimitService;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -74,6 +82,9 @@ describe("catch-up service", () => {
         generateContent: vi.fn(async () => ({ text: catchupSummaryJson })),
       },
     };
+    usage = {
+      consumeCommandUse: vi.fn(async () => ({ status: "allowed" as const, limit: 3, used: 1 })),
+    };
   });
 
   afterEach(() => {
@@ -85,7 +96,7 @@ describe("catch-up service", () => {
       message("3", "Recent launch update", "2026-06-17T11:30:00.000Z", "user-1"),
       message("2", "Too old", "2026-06-16T11:30:00.000Z", "user-2"),
     ]);
-    const service = createCatchupService(repo, ai);
+    const service = createCatchupService(repo, ai, usage);
 
     await expect(
       service.catchUp({
@@ -103,6 +114,7 @@ describe("catch-up service", () => {
     });
 
     expect(repo.isChannelEnabled).toHaveBeenCalledWith("guild-1", "channel-1");
+    expect(usage.consumeCommandUse).toHaveBeenCalledWith("guild-1", "user-9");
     expect(repo.getCheckpoint).toHaveBeenCalledWith("guild-1", "channel-1", "user-9");
     expect(repo.setCheckpoint).toHaveBeenCalledWith(
       "guild-1",
@@ -231,6 +243,7 @@ describe("catch-up service", () => {
 
     expect(repo.getCheckpoint).not.toHaveBeenCalled();
     expect(repo.setCheckpoint).not.toHaveBeenCalled();
+    expect(usage.consumeCommandUse).not.toHaveBeenCalled();
     expect(channel.messages.fetch).not.toHaveBeenCalled();
     expect(ai.models.generateContent).not.toHaveBeenCalled();
   });
@@ -279,6 +292,32 @@ describe("catch-up service", () => {
     ).resolves.toEqual({ status: "missing_content", messageCount: 2 });
 
     expect(repo.setCheckpoint).toHaveBeenCalledTimes(1);
+    expect(ai.models.generateContent).not.toHaveBeenCalled();
+  });
+
+  it("returns usage_exhausted without reading the checkpoint when the caller has no uses left", async () => {
+    usage.consumeCommandUse = vi.fn(async () => ({
+      status: "exhausted" as const,
+      limit: 3,
+      used: 3,
+    }));
+    const channel = createChannel([
+      message("1", "Would fetch if allowed", "2026-06-17T11:30:00.000Z", "user-1"),
+    ]);
+    const service = createCatchupService(repo, ai, usage);
+
+    await expect(
+      service.catchUp({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        userId: "user-9",
+        channel,
+        requester: anyoneRequester,
+      }),
+    ).resolves.toEqual({ status: "usage_exhausted", limit: 3, used: 3 });
+
+    expect(repo.getCheckpoint).not.toHaveBeenCalled();
+    expect(channel.messages.fetch).not.toHaveBeenCalled();
     expect(ai.models.generateContent).not.toHaveBeenCalled();
   });
 });
@@ -331,6 +370,21 @@ describe("catch-up command", () => {
       content: "Use this command in a text channel or thread I can summarize.",
       flags: MessageFlags.Ephemeral,
     });
+  });
+
+  it("explains when the caller has used their request limit", async () => {
+    service.catchUp = vi.fn(async () => ({
+      status: "usage_exhausted" as const,
+      limit: 3,
+      used: 3,
+    }));
+    const { interaction, editReply } = createInteraction();
+
+    await handleCatchupCommand(interaction, service);
+
+    expect(editReply).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringContaining("3/3") }),
+    );
   });
 });
 

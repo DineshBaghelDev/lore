@@ -13,6 +13,7 @@ import { fetchMessagesSince, type FetchableMessage, type MessageFetchChannel } f
 import { renderSummary } from "./render.js";
 import type { SummaryRepo } from "./repo.js";
 import { createSummaryService, type SummaryService } from "./service.js";
+import type { UsageLimitService } from "../usage-limit/service.js";
 import {
   summarize,
   SummaryAiUnavailableError,
@@ -53,11 +54,18 @@ vi.mock("./repo.js", () => ({
   },
 }));
 
+vi.mock("../usage-limit/service.js", () => ({
+  usageLimitService: {
+    consumeCommandUse: vi.fn(async () => ({ status: "unlimited" })),
+  },
+}));
+
 const anyoneRequester = { userId: "user-self", roleIds: [], hasManageGuild: false };
 
 describe("summary service", () => {
   let repo: SummaryRepo;
   let ai: SummaryAiClient;
+  let usage: UsageLimitService;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -78,6 +86,9 @@ describe("summary service", () => {
         generateContent: vi.fn(async () => ({ text: sampleSummaryJson })),
       },
     };
+    usage = {
+      consumeCommandUse: vi.fn(async () => ({ status: "allowed" as const, limit: 3, used: 1 })),
+    };
   });
 
   afterEach(() => {
@@ -90,7 +101,7 @@ describe("summary service", () => {
       message("2", "Older topic", "2026-06-17T10:15:00.000Z", "user-2"),
       message("1", "Too old", "2026-06-17T09:55:00.000Z", "user-1"),
     ]);
-    const service = createSummaryService(repo, ai);
+    const service = createSummaryService(repo, ai, usage);
 
     await expect(
       service.summarize({
@@ -108,6 +119,7 @@ describe("summary service", () => {
     });
 
     expect(repo.isChannelEnabled).toHaveBeenCalledWith("guild-1", "channel-1");
+    expect(usage.consumeCommandUse).toHaveBeenCalledWith("guild-1", "user-self");
     expect(ai.models.generateContent).toHaveBeenCalledWith(
       expect.objectContaining({
         model: "gemini-2.5-flash",
@@ -138,6 +150,7 @@ describe("summary service", () => {
     ).resolves.toEqual({ status: "not_enabled" });
 
     expect(channel.messages.fetch).not.toHaveBeenCalled();
+    expect(usage.consumeCommandUse).not.toHaveBeenCalled();
     expect(ai.models.generateContent).not.toHaveBeenCalled();
   });
 
@@ -341,6 +354,31 @@ describe("summary service", () => {
         requester: anyoneRequester,
       }),
     ).resolves.toEqual({ status: "range_too_large", maxHours: 24 });
+
+    expect(channel.messages.fetch).not.toHaveBeenCalled();
+    expect(ai.models.generateContent).not.toHaveBeenCalled();
+  });
+
+  it("returns usage_exhausted without fetching when the caller has no uses left", async () => {
+    usage.consumeCommandUse = vi.fn(async () => ({
+      status: "exhausted" as const,
+      limit: 3,
+      used: 3,
+    }));
+    const channel = createChannel([
+      message("1", "Would fetch if allowed", "2026-06-17T11:30:00.000Z", "user-1"),
+    ]);
+    const service = createSummaryService(repo, ai, usage);
+
+    await expect(
+      service.summarize({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        channel,
+        hours: 24,
+        requester: anyoneRequester,
+      }),
+    ).resolves.toEqual({ status: "usage_exhausted", limit: 3, used: 3 });
 
     expect(channel.messages.fetch).not.toHaveBeenCalled();
     expect(ai.models.generateContent).not.toHaveBeenCalled();
@@ -740,6 +778,21 @@ describe("summary command", () => {
 
     expect(editReply).toHaveBeenCalledWith(
       expect.objectContaining({ content: expect.stringContaining("up to 24h") }),
+    );
+  });
+
+  it("explains when the caller has used their request limit", async () => {
+    service.summarize = vi.fn(async () => ({
+      status: "usage_exhausted" as const,
+      limit: 3,
+      used: 3,
+    }));
+    const { interaction, editReply } = createCommandInteraction({ visible: false });
+
+    await handleSummaryCommand(interaction, service);
+
+    expect(editReply).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringContaining("3/3") }),
     );
   });
 });

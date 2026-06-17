@@ -19,6 +19,7 @@ export interface GuildConfigService {
   setAnonymize(guildId: string, enabled: boolean): Promise<void>;
   setRetentionDays(guildId: string, days: number): Promise<void>;
   setSummaryMaxHours(guildId: string, hours: number): Promise<void>;
+  setCommandUseLimit(guildId: string, uses: number): Promise<void>;
   getGuildConfig(guildId: string): Promise<GuildConfigValues>;
   deleteGuildData(guildId: string): Promise<void>;
 }
@@ -85,6 +86,10 @@ export function createGuildConfigService(repo: GuildConfigRepo = guildConfigRepo
 
     async setSummaryMaxHours(guildId, hours) {
       await repo.setSummaryMaxHours(guildId, hours);
+    },
+
+    async setCommandUseLimit(guildId, uses) {
+      await repo.setCommandUseLimit(guildId, uses);
     },
 
     async getGuildConfig(guildId) {

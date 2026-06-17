@@ -1,5 +1,6 @@
 import { gemini } from "../../lib/gemini.js";
 import { memberCanSummon, type Requester } from "../guild-config/access.js";
+import { usageLimitService, type UsageLimitService } from "../usage-limit/service.js";
 import { fetchMessagesSince, isMissingAccessError, type MessageFetchChannel } from "./fetch.js";
 import { summaryRepo, type SummaryRepo } from "./repo.js";
 import {
@@ -16,6 +17,7 @@ export type SummaryResult =
   | { status: "not_allowed" }
   | { status: "not_enabled" }
   | { status: "range_too_large"; maxHours: number }
+  | { status: "usage_exhausted"; limit: number; used: number }
   | { status: "empty"; hours: number }
   | { status: "missing_content"; messageCount: number; hours: number }
   | { status: "missing_permissions" }
@@ -36,6 +38,7 @@ export interface SummaryService {
 export function createSummaryService(
   repo: SummaryRepo = summaryRepo,
   ai: SummaryAiClient = gemini,
+  usage: UsageLimitService = usageLimitService,
 ): SummaryService {
   return {
     async summarize(input) {
@@ -55,6 +58,16 @@ export function createSummaryService(
 
       if (hours > settings.summaryMaxHours) {
         return { status: "range_too_large", maxHours: settings.summaryMaxHours };
+      }
+
+      const usageResult = await usage.consumeCommandUse(input.guildId, input.requester.userId);
+
+      if (usageResult.status === "exhausted") {
+        return {
+          status: "usage_exhausted",
+          limit: usageResult.limit,
+          used: usageResult.used,
+        };
       }
 
       const since = new Date(Date.now() - hours * 60 * 60 * 1000);

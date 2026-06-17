@@ -50,6 +50,10 @@ export async function handleHelpCommand(
           name: "/lore-config summary",
           value: "`set-limit|show` - cap how far back summary requests may look.",
         },
+        {
+          name: "/lore-config usage",
+          value: "`set-limit|show` - cap combined summary and catch-up uses per member.",
+        },
       );
 
     // Help is public by default so it can be shared in-channel; only the

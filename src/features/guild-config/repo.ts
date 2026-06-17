@@ -5,6 +5,7 @@ export type GuildConfigValues = {
   anonymize: boolean;
   retentionDays: number;
   summaryMaxHours: number;
+  commandUseLimit: number;
 };
 
 export type SummonPrincipalType = "role" | "user";
@@ -30,6 +31,7 @@ export interface GuildConfigRepo {
   setAnonymize(guildId: string, enabled: boolean): Promise<void>;
   setRetentionDays(guildId: string, days: number): Promise<void>;
   setSummaryMaxHours(guildId: string, hours: number): Promise<void>;
+  setCommandUseLimit(guildId: string, uses: number): Promise<void>;
   getGuildConfig(guildId: string): Promise<GuildConfigValues>;
   deleteGuildData(guildId: string): Promise<void>;
 }
@@ -192,10 +194,18 @@ export const guildConfigRepo: GuildConfigRepo = {
     failOnError(error, "Failed to update summary limit setting");
   },
 
+  async setCommandUseLimit(guildId, uses) {
+    const { error } = await db
+      .from("guilds")
+      .upsert({ id: guildId, command_use_limit: uses }, { onConflict: "id" });
+
+    failOnError(error, "Failed to update usage limit setting");
+  },
+
   async getGuildConfig(guildId) {
     const { data, error } = await db
       .from("guilds")
-      .select("anonymize, retention_days, summary_max_hours")
+      .select("anonymize, retention_days, summary_max_hours, command_use_limit")
       .eq("id", guildId)
       .maybeSingle();
 
@@ -205,11 +215,13 @@ export const guildConfigRepo: GuildConfigRepo = {
       anonymize: data?.anonymize ?? true,
       retentionDays: data?.retention_days ?? 7,
       summaryMaxHours: data?.summary_max_hours ?? 24,
+      commandUseLimit: data?.command_use_limit ?? 3,
     };
   },
 
   async deleteGuildData(guildId) {
-    // Cascades to channel_configs, user_checkpoints, and summon_principals via their FKs.
+    // Cascades to channel_configs, user_checkpoints, summon_principals, and
+    // user_command_uses via their FKs.
     const { error } = await db.from("guilds").delete().eq("id", guildId);
 
     failOnError(error, "Failed to delete guild data");

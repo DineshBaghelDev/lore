@@ -67,6 +67,13 @@ config lives in its own base rather than under `/lore`.
 `/lore-config summary show` (perms: Manage Server, guild-only, ephemeral)
   -> current maximum `/lore summary` lookback window
 
+`/lore-config usage set-limit [uses: integer 0-1000]` (perms: Manage Server, guild-only, ephemeral)
+  -> sets the combined per-user limit for `/lore summary` + `/lore catch-up`;
+     default is 3 uses per user per guild. `0` disables the usage cap.
+
+`/lore-config usage show` (perms: Manage Server, guild-only, ephemeral)
+  -> current combined per-user summary/catch-up usage limit
+
 `/lore summary [hours?: integer 1-168] [visible?: bool]` (guild-only, default last 24h)
   -> structured-summary embed of the current channel's last N hours (overview +
      fields for updates, topics, decisions, open questions, action items, heated
@@ -77,6 +84,7 @@ config lives in its own base rather than under `/lore`.
    | not-enabled hint (channel not in allow-list)
    | not-allowed hint (caller lacks the configured summon role)
    | range-too-large hint (requested hours exceed the server's configured summary limit)
+   | usage-limit hint (caller has used their combined summary/catch-up quota)
    | missing-permissions hint (bot can't read channel history) | ephemeral error
   - `visible` controls the whole deferred response: with `visible: True`
     (default) the reply is deferred and delivered publicly in-channel (loading
@@ -89,12 +97,15 @@ config lives in its own base rather than under `/lore`.
   - Requested hours must be at or below the guild's configured summary limit
     (`summary_max_hours`, default 24, max 168). If no `hours` option is supplied,
     the effective window is the lower of 24 and that configured limit.
+  - Counts as one accepted usage against the caller's combined guild quota shared
+    with `/lore catch-up`, after access/channel/range checks and before message fetch.
 
 `/lore catch-up [visible?: bool]` (guild-only)
   -> structured-summary embed of the current channel since the caller's last check
    | first-check note + last-24h summary when no prior checkpoint exists
    | `You're all caught up - nothing new since your last check.` (empty)
    | Message Content intent hint | not-enabled hint | not-allowed hint
+   | usage-limit hint (caller has used their combined summary/catch-up quota)
    | missing-permissions hint | ephemeral error
   - Same ephemeral/`visible` delivery rules as `/lore summary`.
   - Per-user checkpoint keyed (guild, channel, user). Reuses the live fetch path
@@ -102,6 +113,8 @@ config lives in its own base rather than under `/lore`.
     transient). Advances the
     caller's checkpoint to request-start time on success (ok/empty/missing_content),
     never on error or when access/permission checks fail.
+  - Counts as one accepted usage against the caller's combined guild quota shared
+    with `/lore summary`, after access/channel checks and before checkpoint read/message fetch.
 
 ## Service boundaries
 
@@ -117,8 +130,9 @@ config lives in its own base rather than under `/lore`.
   - `getSummonAccess(guildId): Promise<{ adminsOnly; roleIds; userIds }>`
   - `setAnonymize(guildId, enabled)`, `setRetentionDays(guildId, days)`,
     `setSummaryMaxHours(guildId, hours)`,
+    `setCommandUseLimit(guildId, uses)`,
     `deleteGuildData(guildId)`,
-    `getGuildConfig(guildId): Promise<{ anonymize; retentionDays; summaryMaxHours }>`
+    `getGuildConfig(guildId): Promise<{ anonymize; retentionDays; summaryMaxHours; commandUseLimit }>`
 
 `guild-config/repo.ts`
   - `loadGuildSettings(guildId): Promise<GuildSettings>` - shared reader returning the
@@ -137,11 +151,21 @@ config lives in its own base rather than under `/lore`.
     `user_checkpoints` older than `retention_days`. Run at startup + every 6h by
     the worker; failures are logged, never crash.
 
+`usage-limit/service.ts`
+  - `consumeCommandUse(guildId, userId): Promise<UsageLimitResult>` where
+    `UsageLimitResult` = `{ status: "allowed"; limit: number; used: number }`
+    | `{ status: "unlimited" }`
+    | `{ status: "exhausted"; limit: number; used: number }`.
+    Uses an atomic DB function so concurrent summary/catch-up requests cannot
+    overspend the configured limit. `command_use_limit = 0` means unlimited and
+    does not increment the counter.
+
 `summary/service.ts`
   - `summarize({ guildId, channelId, channel, hours, requester }): Promise<SummaryResult>`
     where `SummaryResult` = `{ status: "ok"; summary: StructuredSummary; messageCount; hours }`
     | `{ status: "not_allowed" }` | `{ status: "not_enabled" }` | `{ status: "empty"; hours }`
     | `{ status: "range_too_large"; maxHours: number }`
+    | `{ status: "usage_exhausted"; limit: number; used: number }`
     | `{ status: "missing_content"; messageCount; hours }` | `{ status: "missing_permissions" }`
     | `{ status: "ai_unavailable" }`.
     Reads guild settings first (access gate + anonymize); `ai_unavailable` is returned
@@ -171,6 +195,7 @@ config lives in its own base rather than under `/lore`.
   - `catchUp({ guildId, channelId, userId, channel, requester }): Promise<CatchupResult>`
     where `CatchupResult` = `{ status: "ok"; summary: StructuredSummary; messageCount; firstCheck }`
     | `{ status: "not_allowed" }` | `{ status: "not_enabled" }` | `{ status: "empty"; firstCheck }`
+    | `{ status: "usage_exhausted"; limit: number; used: number }`
     | `{ status: "missing_content"; messageCount }` | `{ status: "missing_permissions" }`
     | `{ status: "ai_unavailable" }`. On `ai_unavailable` the checkpoint is NOT advanced,
     so the user can retry the same window. Real errors throw (caught in command).

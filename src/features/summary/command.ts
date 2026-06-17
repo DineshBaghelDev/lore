@@ -126,6 +126,15 @@ async function handleSummaryCommandInner(
     return;
   }
 
+  if (result.status === "usage_exhausted") {
+    await respond(interaction, {
+      content:
+        `You've used ${result.used}/${result.limit} summary or catch-up request(s) in this server. ` +
+        "Ask a server manager to change `/lore-config usage set-limit` if needed.",
+    });
+    return;
+  }
+
   if (result.status === "missing_permissions") {
     await respond(interaction, {
       content:

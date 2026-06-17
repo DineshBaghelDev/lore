@@ -9,6 +9,11 @@
 # Backlog
 
 # In Progress
+- [ ] Per-user combined summary/catch-up usage limit (default 3)
+  - [x] Add additive usage-limit schema docs/migration: `guilds.command_use_limit`, `user_command_uses`, and an atomic consume function.
+  - [x] Add `/lore-config usage set-limit [uses]` and `show` admin commands.
+  - [x] Add a shared usage-limit service/repo boundary and enforce it in `/lore summary` and `/lore catch-up`.
+  - [x] Update summary/catch-up/guild-config tests and API/DB docs.
 - [ ] Configurable summary lookback limit (default 24h, max 7d)
   - [x] Add additive `guilds.summary_max_hours` schema docs/migration with default 24 and max 168 validation.
   - [x] Add `/lore-config summary set-limit [hours]` and `show` admin commands.

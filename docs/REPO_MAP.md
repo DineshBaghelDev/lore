@@ -26,6 +26,9 @@
 - `src/features/privacy/prune.ts` - retention sweep (`pruneStaleCheckpoints`); no
   command of its own, scheduled from `src/index.ts`. Privacy admin commands live in
   the `/lore-config privacy` group inside `guild-config`.
+- `src/features/usage-limit/` - shared metadata-only per-user quota for accepted
+  `/lore summary` + `/lore catch-up` uses; enforced by both slices through
+  `usage-limit/service.ts` and backed by `consume_user_command_use`.
 
 ## Entry points
 - `src/index.ts` - Railway worker entry: Discord gateway login and interaction dispatch.
