@@ -9,7 +9,6 @@ import { getRequester } from "../guild-config/access.js";
 import { renderSummary } from "./render.js";
 import { summaryService, type SummaryService } from "./service.js";
 
-const defaultHours = 24;
 const minHours = 1;
 const maxHours = 168;
 
@@ -30,7 +29,7 @@ export function buildSummarySubcommand(
     .addIntegerOption((option) =>
       option
         .setName("hours")
-        .setDescription("How many hours to summarize. Defaults to 24.")
+        .setDescription("How many hours to summarize. Defaults to 24, capped by server config.")
         .setRequired(false)
         .setMinValue(minHours)
         .setMaxValue(maxHours),
@@ -77,9 +76,9 @@ async function handleSummaryCommandInner(
     return;
   }
 
-  const hours = interaction.options.getInteger("hours", false) ?? defaultHours;
+  const requestedHours = interaction.options.getInteger("hours", false);
 
-  if (hours < minHours || hours > maxHours) {
+  if (requestedHours !== null && (requestedHours < minHours || requestedHours > maxHours)) {
     await respond(interaction, {
       content: `Pick a range from ${minHours} to ${maxHours} hours.`,
     });
@@ -99,7 +98,7 @@ async function handleSummaryCommandInner(
     guildId: interaction.guildId,
     channelId: channel.id,
     channel,
-    hours,
+    hours: requestedHours ?? undefined,
     requester: getRequester(interaction),
   });
 
@@ -118,6 +117,15 @@ async function handleSummaryCommandInner(
     return;
   }
 
+  if (result.status === "range_too_large") {
+    await respond(interaction, {
+      content:
+        `This server only allows summaries up to ${result.maxHours}h. ` +
+        "Ask a server manager to change `/lore-config summary set-limit` if needed.",
+    });
+    return;
+  }
+
   if (result.status === "missing_permissions") {
     await respond(interaction, {
       content:
@@ -128,7 +136,7 @@ async function handleSummaryCommandInner(
 
   if (result.status === "empty") {
     await respond(interaction, {
-      content: `No messages to summarize in the last ${hours}h.`,
+      content: `No messages to summarize in the last ${result.hours}h.`,
     });
     return;
   }
@@ -136,7 +144,7 @@ async function handleSummaryCommandInner(
   if (result.status === "missing_content") {
     await respond(interaction, {
       content:
-        `I found ${result.messageCount} message(s) in the last ${hours}h, but none had readable text to summarize. ` +
+        `I found ${result.messageCount} message(s) in the last ${result.hours}h, but none had readable text to summarize. ` +
         "If you expected text here, make sure the bot has the privileged Message Content intent enabled in the Discord Developer Portal.",
     });
     return;

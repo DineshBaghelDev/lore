@@ -10,6 +10,7 @@ export type GuildSettings = {
   summonRoleIds: string[];
   summonUserIds: string[];
   anonymize: boolean;
+  summaryMaxHours: number;
 };
 
 /** The invoking member, reduced to what the summon gate needs. */

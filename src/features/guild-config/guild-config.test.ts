@@ -22,12 +22,13 @@ vi.mock("./repo.js", () => ({
     getSummonAccess: vi.fn(async () => ({ adminsOnly: false, roleIds: [], userIds: [] })),
     setAnonymize: vi.fn(async () => undefined),
     setRetentionDays: vi.fn(async () => undefined),
-    getGuildConfig: vi.fn(async () => ({ anonymize: true, retentionDays: 7 })),
+    setSummaryMaxHours: vi.fn(async () => undefined),
+    getGuildConfig: vi.fn(async () => ({ anonymize: true, retentionDays: 7, summaryMaxHours: 24 })),
     deleteGuildData: vi.fn(async () => undefined),
   },
 }));
 
-const defaultConfig = { anonymize: true, retentionDays: 7 };
+const defaultConfig = { anonymize: true, retentionDays: 7, summaryMaxHours: 24 };
 
 describe("guild config service", () => {
   let repo: GuildConfigRepo;
@@ -44,6 +45,7 @@ describe("guild config service", () => {
       getSummonAccess: vi.fn(async () => ({ adminsOnly: false, roleIds: [], userIds: [] })),
       setAnonymize: vi.fn(async () => undefined),
       setRetentionDays: vi.fn(async () => undefined),
+      setSummaryMaxHours: vi.fn(async () => undefined),
       getGuildConfig: vi.fn(async () => defaultConfig),
       deleteGuildData: vi.fn(async () => undefined),
     };
@@ -120,10 +122,12 @@ describe("guild config service", () => {
 
     await service.setAnonymize("guild-1", false);
     await service.setRetentionDays("guild-1", 30);
+    await service.setSummaryMaxHours("guild-1", 12);
     await service.deleteGuildData("guild-1");
 
     expect(repo.setAnonymize).toHaveBeenCalledWith("guild-1", false);
     expect(repo.setRetentionDays).toHaveBeenCalledWith("guild-1", 30);
+    expect(repo.setSummaryMaxHours).toHaveBeenCalledWith("guild-1", 12);
     expect(repo.deleteGuildData).toHaveBeenCalledWith("guild-1");
   });
 });
@@ -145,6 +149,7 @@ describe("guild config command", () => {
       getSummonAccess: vi.fn(async () => ({ adminsOnly: false, roleIds: [], userIds: [] })),
       setAnonymize: vi.fn(async () => undefined),
       setRetentionDays: vi.fn(async () => undefined),
+      setSummaryMaxHours: vi.fn(async () => undefined),
       getGuildConfig: vi.fn(async () => defaultConfig),
       deleteGuildData: vi.fn(async () => undefined),
     };
@@ -384,6 +389,41 @@ describe("guild config command", () => {
     });
   });
 
+  it("sets the summary lookback limit", async () => {
+    const { interaction, reply } = createInteraction({
+      group: "summary",
+      subcommand: "set-limit",
+      integer: 12,
+    });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(service.setSummaryMaxHours).toHaveBeenCalledWith("guild-1", 12);
+    expect(reply).toHaveBeenCalledWith({
+      content: "/lore summary can now look back up to 12 hour(s).",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it("shows the summary lookback limit", async () => {
+    service.getGuildConfig = vi.fn(async () => ({
+      anonymize: true,
+      retentionDays: 7,
+      summaryMaxHours: 12,
+    }));
+    const { interaction, reply } = createInteraction({
+      group: "summary",
+      subcommand: "show",
+    });
+
+    await handleGuildConfigCommand(interaction, service);
+
+    expect(reply).toHaveBeenCalledWith({
+      content: "/lore summary can look back up to 12 hour(s).",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
   it("refuses to delete server data without confirmation", async () => {
     const { interaction, reply } = createInteraction({
       group: "privacy",
@@ -427,7 +467,7 @@ type TestChannel = {
 };
 
 type InteractionArgs = {
-  group?: "channel" | "access" | "privacy";
+  group?: "channel" | "access" | "privacy" | "summary";
   subcommand: string;
   optionChannel?: TestChannel | null;
   currentChannel?: TestChannel | null;

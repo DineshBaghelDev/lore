@@ -9,12 +9,15 @@ import {
   type SummaryAiClient,
 } from "./summarize.js";
 
+const defaultSummaryHours = 24;
+
 export type SummaryResult =
-  | { status: "ok"; summary: StructuredSummary; messageCount: number }
+  | { status: "ok"; summary: StructuredSummary; messageCount: number; hours: number }
   | { status: "not_allowed" }
   | { status: "not_enabled" }
-  | { status: "empty" }
-  | { status: "missing_content"; messageCount: number }
+  | { status: "range_too_large"; maxHours: number }
+  | { status: "empty"; hours: number }
+  | { status: "missing_content"; messageCount: number; hours: number }
   | { status: "missing_permissions" }
   | { status: "ai_unavailable" };
 
@@ -22,7 +25,7 @@ export type SummarizeInput = {
   guildId: string;
   channelId: string;
   channel: MessageFetchChannel;
-  hours: number;
+  hours?: number;
   requester: Requester;
 };
 
@@ -48,7 +51,13 @@ export function createSummaryService(
         return { status: "not_enabled" };
       }
 
-      const since = new Date(Date.now() - input.hours * 60 * 60 * 1000);
+      const hours = input.hours ?? Math.min(defaultSummaryHours, settings.summaryMaxHours);
+
+      if (hours > settings.summaryMaxHours) {
+        return { status: "range_too_large", maxHours: settings.summaryMaxHours };
+      }
+
+      const since = new Date(Date.now() - hours * 60 * 60 * 1000);
 
       let messages;
       try {
@@ -61,13 +70,13 @@ export function createSummaryService(
       }
 
       if (messages.length === 0) {
-        return { status: "empty" };
+        return { status: "empty", hours };
       }
 
       const messagesWithContent = messages.filter((message) => message.content.trim() !== "");
 
       if (messagesWithContent.length === 0) {
-        return { status: "missing_content", messageCount: messages.length };
+        return { status: "missing_content", messageCount: messages.length, hours };
       }
 
       let summary;
@@ -75,7 +84,7 @@ export function createSummaryService(
         summary = await summarizeMessages(
           messagesWithContent,
           {
-            windowLabel: `from the last ${input.hours} hour(s)`,
+            windowLabel: `from the last ${hours} hour(s)`,
             anonymize: settings.anonymize,
           },
           ai,
@@ -91,6 +100,7 @@ export function createSummaryService(
         status: "ok",
         summary,
         messageCount: messagesWithContent.length,
+        hours,
       };
     },
   };

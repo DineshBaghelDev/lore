@@ -9,6 +9,11 @@
 # Backlog
 
 # In Progress
+- [ ] Configurable summary lookback limit (default 24h, max 7d)
+  - [x] Add additive `guilds.summary_max_hours` schema docs/migration with default 24 and max 168 validation.
+  - [x] Add `/lore-config summary set-limit [hours]` and `show` admin commands.
+  - [x] Load the configured summary max with guild settings and enforce it in `/lore summary`.
+  - [x] Update summary/guild-config tests and API/DB docs.
 
 # Done
 - [x] Namespace all commands: `/lore` base (summary, catch-up, help subcommands) + `/lore-config` base (admin channel/access/privacy groups); rewired registration + dispatch, rewrote /lore help text

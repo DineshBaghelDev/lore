@@ -43,7 +43,13 @@ vi.mock("../../lib/gemini.js", () => ({
 vi.mock("./repo.js", () => ({
   summaryRepo: {
     isChannelEnabled: vi.fn(async () => true),
-    getGuildSettings: vi.fn(async () => ({ adminsOnly: false, summonRoleIds: [], summonUserIds: [], anonymize: true })),
+    getGuildSettings: vi.fn(async () => ({
+      adminsOnly: false,
+      summonRoleIds: [],
+      summonUserIds: [],
+      anonymize: true,
+      summaryMaxHours: 24,
+    })),
   },
 }));
 
@@ -59,7 +65,13 @@ describe("summary service", () => {
 
     repo = {
       isChannelEnabled: vi.fn(async () => true),
-      getGuildSettings: vi.fn(async () => ({ adminsOnly: false, summonRoleIds: [], summonUserIds: [], anonymize: true })),
+      getGuildSettings: vi.fn(async () => ({
+        adminsOnly: false,
+        summonRoleIds: [],
+        summonUserIds: [],
+        anonymize: true,
+        summaryMaxHours: 24,
+      })),
     };
     ai = {
       models: {
@@ -92,6 +104,7 @@ describe("summary service", () => {
       status: "ok",
       summary: sampleSummary,
       messageCount: 2,
+      hours: 2,
     });
 
     expect(repo.isChannelEnabled).toHaveBeenCalledWith("guild-1", "channel-1");
@@ -142,7 +155,7 @@ describe("summary service", () => {
         hours: 1,
         requester: anyoneRequester,
       }),
-    ).resolves.toEqual({ status: "empty" });
+    ).resolves.toEqual({ status: "empty", hours: 1 });
 
     expect(ai.models.generateContent).not.toHaveBeenCalled();
   });
@@ -162,13 +175,19 @@ describe("summary service", () => {
         hours: 24,
         requester: anyoneRequester,
       }),
-    ).resolves.toEqual({ status: "missing_content", messageCount: 2 });
+    ).resolves.toEqual({ status: "missing_content", messageCount: 2, hours: 24 });
 
     expect(ai.models.generateContent).not.toHaveBeenCalled();
   });
 
   it("returns not_allowed when the requester lacks the summon role", async () => {
-    repo.getGuildSettings = vi.fn(async () => ({ adminsOnly: false, summonRoleIds: ["role-1"], summonUserIds: [], anonymize: true }));
+    repo.getGuildSettings = vi.fn(async () => ({
+      adminsOnly: false,
+      summonRoleIds: ["role-1"],
+      summonUserIds: [],
+      anonymize: true,
+      summaryMaxHours: 24,
+    }));
     const channel = createChannel([message("1", "Hi", "2026-06-17T11:30:00.000Z", "user-1")]);
     const service = createSummaryService(repo, ai);
 
@@ -188,7 +207,13 @@ describe("summary service", () => {
   });
 
   it("allows a member holding the configured summon role", async () => {
-    repo.getGuildSettings = vi.fn(async () => ({ adminsOnly: false, summonRoleIds: ["role-1"], summonUserIds: [], anonymize: true }));
+    repo.getGuildSettings = vi.fn(async () => ({
+      adminsOnly: false,
+      summonRoleIds: ["role-1"],
+      summonUserIds: [],
+      anonymize: true,
+      summaryMaxHours: 24,
+    }));
     const channel = createChannel([message("1", "Hi", "2026-06-17T11:30:00.000Z", "user-1")]);
     const service = createSummaryService(repo, ai);
 
@@ -251,6 +276,73 @@ describe("summary service", () => {
       }),
     ).resolves.toEqual({ status: "missing_permissions" });
 
+    expect(ai.models.generateContent).not.toHaveBeenCalled();
+  });
+
+  it("uses the configured summary cap when no hours are requested", async () => {
+    repo.getGuildSettings = vi.fn(async () => ({
+      adminsOnly: false,
+      summonRoleIds: [],
+      summonUserIds: [],
+      anonymize: true,
+      summaryMaxHours: 12,
+    }));
+    const channel = createChannel([
+      message("3", "Inside configured default", "2026-06-17T01:00:00.000Z", "user-1"),
+      message("2", "Outside configured default", "2026-06-16T23:30:00.000Z", "user-2"),
+    ]);
+    const service = createSummaryService(repo, ai);
+
+    await expect(
+      service.summarize({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        channel,
+        requester: anyoneRequester,
+      }),
+    ).resolves.toEqual({
+      status: "ok",
+      summary: sampleSummary,
+      messageCount: 1,
+      hours: 12,
+    });
+
+    expect(ai.models.generateContent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contents: expect.stringContaining("from the last 12 hour(s)"),
+      }),
+    );
+    expect(ai.models.generateContent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contents: expect.not.stringContaining("Outside configured default"),
+      }),
+    );
+  });
+
+  it("returns range_too_large without fetching when the request exceeds the configured cap", async () => {
+    repo.getGuildSettings = vi.fn(async () => ({
+      adminsOnly: false,
+      summonRoleIds: [],
+      summonUserIds: [],
+      anonymize: true,
+      summaryMaxHours: 24,
+    }));
+    const channel = createChannel([
+      message("1", "Would be too expensive", "2026-06-17T11:30:00.000Z", "user-1"),
+    ]);
+    const service = createSummaryService(repo, ai);
+
+    await expect(
+      service.summarize({
+        guildId: "guild-1",
+        channelId: "channel-1",
+        channel,
+        hours: 72,
+        requester: anyoneRequester,
+      }),
+    ).resolves.toEqual({ status: "range_too_large", maxHours: 24 });
+
+    expect(channel.messages.fetch).not.toHaveBeenCalled();
     expect(ai.models.generateContent).not.toHaveBeenCalled();
   });
 });
@@ -595,6 +687,7 @@ describe("summary command", () => {
         status: "ok" as const,
         summary: sampleSummary,
         messageCount: 3,
+        hours: 24,
       })),
     };
   });
@@ -638,9 +731,20 @@ describe("summary command", () => {
       expect.objectContaining({ content: expect.stringContaining("don't have permission") }),
     );
   });
+
+  it("explains when the requested range exceeds the server limit", async () => {
+    service.summarize = vi.fn(async () => ({ status: "range_too_large" as const, maxHours: 24 }));
+    const { interaction, editReply } = createCommandInteraction({ visible: false, hours: 72 });
+
+    await handleSummaryCommand(interaction, service);
+
+    expect(editReply).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringContaining("up to 24h") }),
+    );
+  });
 });
 
-function createCommandInteraction(args: { visible: boolean }) {
+function createCommandInteraction(args: { visible: boolean; hours?: number | null }) {
   const reply = vi.fn(async (_options?: unknown) => undefined);
   const editReply = vi.fn(async (_options?: unknown) => undefined);
   const followUp = vi.fn(async (_options?: unknown) => undefined);
@@ -654,7 +758,7 @@ function createCommandInteraction(args: { visible: boolean }) {
     user: { id: "user-9" },
     channel: { id: "channel-1", type: ChannelType.GuildText, send: channelSend },
     options: {
-      getInteger: () => null,
+      getInteger: () => args.hours ?? null,
       getBoolean: () => args.visible,
     },
     replied: false,

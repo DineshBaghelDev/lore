@@ -19,6 +19,9 @@
     "User N"; when false, prompts use members' server display names.
   - `retention_days` (int, default 7, mig 0004) — stale `user_checkpoints` are pruned
     after this many days by the worker's periodic sweep.
+  - `summary_max_hours` (int, default 24, mig 0007) — maximum `/lore summary`
+    lookback window a requester may ask for in this guild. App validation allows 1-168
+    hours; database check constraint also caps it to that range.
   - Anchor row per server. Settable columns are written via upsert (only the changed
     column), so other settings keep their values.
   - RLS: enabled, no policies (deny anon/authenticated; service role bypasses).

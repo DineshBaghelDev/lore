@@ -60,6 +60,13 @@ config lives in its own base rather than under `/lore`.
 `/lore-config privacy show` (perms: Manage Server, guild-only, ephemeral)
   -> current anonymize + retention settings
 
+`/lore-config summary set-limit [hours: integer 1-168]` (perms: Manage Server, guild-only, ephemeral)
+  -> sets the server's maximum `/lore summary hours` window; default is 24h,
+     highest allowed setting is 168h (7d)
+
+`/lore-config summary show` (perms: Manage Server, guild-only, ephemeral)
+  -> current maximum `/lore summary` lookback window
+
 `/lore summary [hours?: integer 1-168] [visible?: bool]` (guild-only, default last 24h)
   -> structured-summary embed of the current channel's last N hours (overview +
      fields for updates, topics, decisions, open questions, action items, heated
@@ -69,6 +76,7 @@ config lives in its own base rather than under `/lore`.
    | Message Content intent hint when fetched messages have no readable content
    | not-enabled hint (channel not in allow-list)
    | not-allowed hint (caller lacks the configured summon role)
+   | range-too-large hint (requested hours exceed the server's configured summary limit)
    | missing-permissions hint (bot can't read channel history) | ephemeral error
   - `visible` controls the whole deferred response: with `visible: True`
     (default) the reply is deferred and delivered publicly in-channel (loading
@@ -78,6 +86,9 @@ config lives in its own base rather than under `/lore`.
   - Fetches message content live (newest-first, paging back to the time boundary —
     the full window, no message-count cap); bot/webhook messages are excluded.
     Content is transient, never persisted.
+  - Requested hours must be at or below the guild's configured summary limit
+    (`summary_max_hours`, default 24, max 168). If no `hours` option is supplied,
+    the effective window is the lower of 24 and that configured limit.
 
 `/lore catch-up [visible?: bool]` (guild-only)
   -> structured-summary embed of the current channel since the caller's last check
@@ -105,19 +116,21 @@ config lives in its own base rather than under `/lore`.
     clear allow-list + admins-only (back to everyone).
   - `getSummonAccess(guildId): Promise<{ adminsOnly; roleIds; userIds }>`
   - `setAnonymize(guildId, enabled)`, `setRetentionDays(guildId, days)`,
+    `setSummaryMaxHours(guildId, hours)`,
     `deleteGuildData(guildId)`,
-    `getGuildConfig(guildId): Promise<{ anonymize; retentionDays }>`
+    `getGuildConfig(guildId): Promise<{ anonymize; retentionDays; summaryMaxHours }>`
 
 `guild-config/repo.ts`
   - `loadGuildSettings(guildId): Promise<GuildSettings>` - shared reader returning the
-    summon allow-list (role/user ids) + anonymize. Used by summary & catch-up repos.
+    summon allow-list (role/user ids), anonymize, and summaryMaxHours. Used by
+    summary & catch-up repos.
 
 `guild-config/access.ts` (shared summon gate)
   - `memberCanSummon(settings, requester): boolean` - admins-only mode allows only Manage
     Server; otherwise allow if the allow-list is empty, requester has Manage Server,
     requester's id is listed, or requester holds a listed role.
   - `getRequester(interaction): { userId; roleIds; hasManageGuild }` - extract gate inputs.
-  - `GuildSettings` = `{ adminsOnly: boolean; summonRoleIds: string[]; summonUserIds: string[]; anonymize: boolean }`.
+  - `GuildSettings` = `{ adminsOnly: boolean; summonRoleIds: string[]; summonUserIds: string[]; anonymize: boolean; summaryMaxHours: number }`.
 
 `privacy/prune.ts`
   - `pruneStaleCheckpoints(repo?, now?): Promise<number>` - per guild, delete
@@ -126,9 +139,10 @@ config lives in its own base rather than under `/lore`.
 
 `summary/service.ts`
   - `summarize({ guildId, channelId, channel, hours, requester }): Promise<SummaryResult>`
-    where `SummaryResult` = `{ status: "ok"; summary: StructuredSummary; messageCount }`
-    | `{ status: "not_allowed" }` | `{ status: "not_enabled" }` | `{ status: "empty" }`
-    | `{ status: "missing_content"; messageCount }` | `{ status: "missing_permissions" }`
+    where `SummaryResult` = `{ status: "ok"; summary: StructuredSummary; messageCount; hours }`
+    | `{ status: "not_allowed" }` | `{ status: "not_enabled" }` | `{ status: "empty"; hours }`
+    | `{ status: "range_too_large"; maxHours: number }`
+    | `{ status: "missing_content"; messageCount; hours }` | `{ status: "missing_permissions" }`
     | `{ status: "ai_unavailable" }`.
     Reads guild settings first (access gate + anonymize); `ai_unavailable` is returned
     when every Gemini model fails (`SummaryAiUnavailableError`); other real errors throw

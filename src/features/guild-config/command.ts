@@ -15,6 +15,8 @@ type ConfigurableChannel = {
 
 const minRetentionDays = 1;
 const maxRetentionDays = 90;
+const minSummaryMaxHours = 1;
+const maxSummaryMaxHours = 168;
 
 const allowedChannelTypes = new Set<ChannelType>([
   ChannelType.GuildText,
@@ -174,6 +176,27 @@ export const guildConfigCommand = new SlashCommandBuilder()
       .addSubcommand((subcommand) =>
         subcommand.setName("show").setDescription("Show current privacy settings."),
       ),
+  )
+  .addSubcommandGroup((group) =>
+    group
+      .setName("summary")
+      .setDescription("Control summary lookback limits.")
+      .addSubcommand((subcommand) =>
+        subcommand
+          .setName("set-limit")
+          .setDescription("Set the maximum lookback window for /lore summary.")
+          .addIntegerOption((option) =>
+            option
+              .setName("hours")
+              .setDescription(`Maximum lookback in hours (${minSummaryMaxHours}-${maxSummaryMaxHours}).`)
+              .setRequired(true)
+              .setMinValue(minSummaryMaxHours)
+              .setMaxValue(maxSummaryMaxHours),
+          ),
+      )
+      .addSubcommand((subcommand) =>
+        subcommand.setName("show").setDescription("Show the current summary lookback limit."),
+      ),
   );
 
 export async function handleGuildConfigCommand(
@@ -222,6 +245,11 @@ async function handleGuildConfigCommandInner(
 
   if (group === "privacy") {
     await handlePrivacyGroup(interaction, service);
+    return;
+  }
+
+  if (group === "summary") {
+    await handleSummaryGroup(interaction, service);
     return;
   }
 
@@ -427,6 +455,35 @@ async function handlePrivacyGroup(
 
   await replyEphemeral(interaction, {
     content: "Unknown privacy command.",
+  });
+}
+
+async function handleSummaryGroup(
+  interaction: ChatInputCommandInteraction,
+  service: GuildConfigService,
+): Promise<void> {
+  const guildId = interaction.guildId as string;
+  const subcommand = interaction.options.getSubcommand();
+
+  if (subcommand === "set-limit") {
+    const hours = interaction.options.getInteger("hours", true);
+    await service.setSummaryMaxHours(guildId, hours);
+    await replyEphemeral(interaction, {
+      content: `/lore summary can now look back up to ${hours} hour(s).`,
+    });
+    return;
+  }
+
+  if (subcommand === "show") {
+    const cfg = await service.getGuildConfig(guildId);
+    await replyEphemeral(interaction, {
+      content: `/lore summary can look back up to ${cfg.summaryMaxHours} hour(s).`,
+    });
+    return;
+  }
+
+  await replyEphemeral(interaction, {
+    content: "Unknown summary command.",
   });
 }
 

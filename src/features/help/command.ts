@@ -46,6 +46,10 @@ export async function handleHelpCommand(
             "• `access add-role|remove-role|add-user|remove-user|admins-only|clear|show` — control who may request summaries.\n" +
             "• `privacy anonymize|set-retention|delete-data|show` — anonymization, checkpoint retention, and data deletion.",
         },
+        {
+          name: "/lore-config summary",
+          value: "`set-limit|show` - cap how far back summary requests may look.",
+        },
       );
 
     // Help is public by default so it can be shared in-channel; only the

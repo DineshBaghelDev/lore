@@ -37,7 +37,13 @@ vi.mock("./repo.js", () => ({
     getCheckpoint: vi.fn(async () => null),
     setCheckpoint: vi.fn(async () => undefined),
     isChannelEnabled: vi.fn(async () => true),
-    getGuildSettings: vi.fn(async () => ({ adminsOnly: false, summonRoleIds: [], summonUserIds: [], anonymize: true })),
+    getGuildSettings: vi.fn(async () => ({
+      adminsOnly: false,
+      summonRoleIds: [],
+      summonUserIds: [],
+      anonymize: true,
+      summaryMaxHours: 24,
+    })),
   },
 }));
 
@@ -55,7 +61,13 @@ describe("catch-up service", () => {
       getCheckpoint: vi.fn(async () => null),
       setCheckpoint: vi.fn(async () => undefined),
       isChannelEnabled: vi.fn(async () => true),
-      getGuildSettings: vi.fn(async () => ({ adminsOnly: false, summonRoleIds: [], summonUserIds: [], anonymize: true })),
+      getGuildSettings: vi.fn(async () => ({
+        adminsOnly: false,
+        summonRoleIds: [],
+        summonUserIds: [],
+        anonymize: true,
+        summaryMaxHours: 24,
+      })),
     };
     ai = {
       models: {

@@ -4,6 +4,7 @@ import type { GuildSettings } from "./access.js";
 export type GuildConfigValues = {
   anonymize: boolean;
   retentionDays: number;
+  summaryMaxHours: number;
 };
 
 export type SummonPrincipalType = "role" | "user";
@@ -28,6 +29,7 @@ export interface GuildConfigRepo {
   getSummonAccess(guildId: string): Promise<SummonAccess>;
   setAnonymize(guildId: string, enabled: boolean): Promise<void>;
   setRetentionDays(guildId: string, days: number): Promise<void>;
+  setSummaryMaxHours(guildId: string, hours: number): Promise<void>;
   getGuildConfig(guildId: string): Promise<GuildConfigValues>;
   deleteGuildData(guildId: string): Promise<void>;
 }
@@ -46,7 +48,7 @@ function failOnError(error: { message: string } | null, action: string): void {
 export async function loadGuildSettings(guildId: string): Promise<GuildSettings> {
   const { data, error } = await db
     .from("guilds")
-    .select("anonymize, summon_admins_only")
+    .select("anonymize, summon_admins_only, summary_max_hours")
     .eq("id", guildId)
     .maybeSingle();
 
@@ -59,6 +61,7 @@ export async function loadGuildSettings(guildId: string): Promise<GuildSettings>
     summonRoleIds: principals.roleIds,
     summonUserIds: principals.userIds,
     anonymize: data?.anonymize ?? true,
+    summaryMaxHours: data?.summary_max_hours ?? 24,
   };
 }
 
@@ -181,10 +184,18 @@ export const guildConfigRepo: GuildConfigRepo = {
     failOnError(error, "Failed to update retention setting");
   },
 
+  async setSummaryMaxHours(guildId, hours) {
+    const { error } = await db
+      .from("guilds")
+      .upsert({ id: guildId, summary_max_hours: hours }, { onConflict: "id" });
+
+    failOnError(error, "Failed to update summary limit setting");
+  },
+
   async getGuildConfig(guildId) {
     const { data, error } = await db
       .from("guilds")
-      .select("anonymize, retention_days")
+      .select("anonymize, retention_days, summary_max_hours")
       .eq("id", guildId)
       .maybeSingle();
 
@@ -193,6 +204,7 @@ export const guildConfigRepo: GuildConfigRepo = {
     return {
       anonymize: data?.anonymize ?? true,
       retentionDays: data?.retention_days ?? 7,
+      summaryMaxHours: data?.summary_max_hours ?? 24,
     };
   },
 
